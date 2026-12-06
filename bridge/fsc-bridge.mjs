@@ -512,12 +512,14 @@ async function ytChannel({ ref }) {
     if (!id) throw new Error("Couldn't find that channel");
     const title = html.match(/<meta property="og:title" content="([^"]*)"/)?.[1] || "";
     const avatar = html.match(/<meta property="og:image" content="([^"]*)"/)?.[1] || "";
-    // the channel's own counts sit in its page header ("@handle • 15.6M subscribers • 12K videos"); other
-    // subscriber counts further down belong to featured channels, so the header is read first
-    const hi = html.indexOf("pageHeaderViewModel");
-    const header = (hi >= 0 ? html.slice(hi, hi + 40000) : "").replace(/[‎‏⁦-⁩]/g, "");
-    const subsLabel = header.match(/([\d.,]+[KMB]?) subscribers/)?.[0] || html.match(/"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"/)?.[1] || "";
-    const vids = header.match(/([\d.,]+[KMB]?) videos/)?.[1] || html.match(/"videosCountText":\{"runs":\[\{"text":"([\d,.KM]+)"/)?.[1] || "";
+    // the channel's own counts sit next to its own @handle ("@HISTORY • 15.6M subscribers"); other subscriber
+    // counts on the page belong to featured channels, so they are only a fallback
+    const clean = html.replace(/[‎‏⁦-⁩]/g, "");
+    const own = clean.match(/"vanityChannelUrl":"https?:\/\/www\.youtube\.com\/(@[^"]+)"/)?.[1] || (handle ? `@${handle}` : "");
+    const lines = [...clean.matchAll(/"content":"(@[^"\s]+)\s*•\s*([\d.,]+[KMB]?) subscribers"/g)];
+    const mine = lines.find((m) => own && m[1].toLowerCase() === own.toLowerCase());
+    const subsLabel = mine ? `${mine[2]} subscribers` : html.match(/"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"/)?.[1] || "";
+    const vids = clean.match(/"content":"([\d.,]+[KMB]?) videos"/)?.[1] || html.match(/"videosCountText":\{"runs":\[\{"text":"([\d,.KM]+)"/)?.[1] || "";
     const desc = html.match(/<meta property="og:description" content="([^"]*)"/)?.[1] || "";
     const rss = await (await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { headers: RS_UA })).text();
     const recent = [...rss.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map(([, e]) => ({
@@ -536,7 +538,7 @@ async function ytChannel({ ref }) {
     return {
       id,
       title: unent(title),
-      handle: handle ? `@${handle}` : "",
+      handle: own || (handle ? `@${handle}` : ""),
       avatar,
       description: unent(desc).slice(0, 300),
       subscribersText: subsLabel,
