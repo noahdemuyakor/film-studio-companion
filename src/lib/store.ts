@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, PRESET_MODELS } from "./presets";
 import { uid } from "./util";
 import type { TopicProject } from "./topic";
 import type { Autopilot } from "./autopilot";
+import type { ChannelStats } from "./research";
 
 export const VAULT_LIMIT = 50;
 
@@ -122,6 +123,7 @@ export interface StudioState {
   topicProjects: TopicProject[];
   activeTopic: string;
   autopilots: Autopilot[];
+  finderChannels: ChannelStats[];
   coachChat: { role: "user" | "assistant"; text: string; at: number }[];
   // misc
   cookieChoice: "" | "accepted" | "dismissed" | "custom";
@@ -161,6 +163,7 @@ const initial = () => ({
   topicProjects: [] as TopicProject[],
   activeTopic: "",
   autopilots: [] as Autopilot[],
+  finderChannels: [] as ChannelStats[],
   coachChat: [] as { role: "user" | "assistant"; text: string; at: number }[],
   burnSubtitles: true,
   timelineOpen: true,

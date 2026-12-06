@@ -338,6 +338,207 @@ async function exportRoute(res, body) {
   send(res, 200, { file: `exports/${name}`, seconds: Math.round(total * 10) / 10 });
 }
 
+/* --------------------- research: YouTube trends & channels --------------------- */
+// Public data only, no keys or sign-ins: Google Trends (YouTube search), YouTube search suggestions, YouTube
+// search results, channel pages and channel feeds. Only these fixed hosts are fetched (never a URL from the page),
+// answers are cached, and requests are spaced out so Google isn't hammered.
+const RS_UA = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36", "accept-language": "en-US,en;q=0.9" };
+const rsCache = new Map();
+const cached = async (key, ms, fn) => {
+  const hit = rsCache.get(key);
+  if (hit && Date.now() - hit.at < ms) return hit.value;
+  const value = await fn();
+  rsCache.set(key, { at: Date.now(), value });
+  if (rsCache.size > 500) rsCache.delete(rsCache.keys().next().value);
+  return value;
+};
+let gtCookie = "";
+let gtLast = 0;
+async function gtFetch(path, params) {
+  // Trends wants a cookie from its home page, and gets unhappy with rapid-fire calls
+  const wait = 1200 - (Date.now() - gtLast);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  gtLast = Date.now();
+  if (!gtCookie) {
+    const home = await fetch("https://trends.google.com/trends/?geo=US", { headers: RS_UA });
+    gtCookie = (home.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
+  }
+  const url = `https://trends.google.com/trends/api/${path}?${new URLSearchParams({ hl: "en-US", tz: "0", ...params })}`;
+  let r = await fetch(url, { headers: { ...RS_UA, cookie: gtCookie } });
+  if (r.status === 429) {
+    gtCookie = "";
+    await new Promise((res) => setTimeout(res, 4000));
+    r = await fetch(url, { headers: RS_UA });
+  }
+  if (!r.ok) throw new Error(r.status === 429 ? "Google Trends is rate-limiting this computer: wait a minute and try again" : `Google Trends answered ${r.status}`);
+  return JSON.parse((await r.text()).replace(/^\)\]\}',?\s*/, ""));
+}
+const TIMES = { "12m": "today 12-m", "5y": "today 5-y", "3m": "today 3-m", "30d": "today 1-m" };
+
+/** Interest over time for 1–5 keywords on YouTube search, plus related queries for the first. */
+async function trends({ keywords, geo = "", time = "12m" }) {
+  const kws = (Array.isArray(keywords) ? keywords : [keywords]).map((k) => String(k || "").trim().slice(0, 100)).filter(Boolean).slice(0, 5);
+  if (!kws.length) throw new Error("Type a keyword");
+  const g = /^[A-Z]{2}$/.test(String(geo)) ? geo : "";
+  const t = TIMES[time] || TIMES["12m"];
+  return cached(`tr|${kws.join("|")}|${g}|${t}`, 6 * 3600e3, async () => {
+    const ex = await gtFetch("explore", { req: JSON.stringify({ comparisonItem: kws.map((keyword) => ({ keyword, geo: g, time: t })), category: 0, property: "youtube" }) });
+    const ts = ex.widgets.find((w) => w.id === "TIMESERIES");
+    const multi = await gtFetch("widgetdata/multiline", { req: JSON.stringify(ts.request), token: ts.token });
+    const points = multi.default.timelineData.map((p) => ({ t: Number(p.time) * 1000, label: p.formattedTime, v: p.value }));
+    const series = kws.map((k, i) => {
+      const vals = points.map((p) => p.v[i] ?? 0);
+      const n = vals.length;
+      const recent = vals.slice(Math.max(0, n - Math.ceil(n / 4)));
+      const before = vals.slice(0, Math.max(1, n - recent.length));
+      const avg = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+      const growth = avg(before) > 0 ? Math.round(((avg(recent) - avg(before)) / avg(before)) * 100) : null;
+      return { keyword: k, growth, recentAvg: Math.round(avg(recent)), peak: Math.max(...vals, 0) };
+    });
+    let rising = [];
+    let top = [];
+    const rq = ex.widgets.filter((w) => w.id === "RELATED_QUERIES" || w.id.startsWith("RELATED_QUERIES"))[0];
+    if (rq) {
+      try {
+        const rel = await gtFetch("widgetdata/relatedsearches", { req: JSON.stringify(rq.request), token: rq.token });
+        const L = rel.default.rankedList || [];
+        top = (L[0]?.rankedKeyword || []).slice(0, 15).map((k) => ({ q: k.query, v: k.formattedValue }));
+        rising = (L[1]?.rankedKeyword || []).slice(0, 15).map((k) => ({ q: k.query, v: k.formattedValue }));
+      } catch {
+        /* related queries are a bonus */
+      }
+    }
+    return { keywords: kws, geo: g, time, points, series, rising, top };
+  });
+}
+
+/** What people type into YouTube search after a phrase. */
+async function ytSuggest({ q, geo = "" }) {
+  const s = String(q || "").trim().slice(0, 100);
+  if (!s) return { suggestions: [] };
+  return cached(`sg|${s}|${geo}`, 3600e3, async () => {
+    const r = await fetch(`https://suggestqueries.google.com/complete/search?${new URLSearchParams({ client: "firefox", ds: "yt", q: s, ...(geo ? { gl: geo } : {}) })}`, { headers: RS_UA });
+    const j = await r.json();
+    return { suggestions: (j[1] || []).slice(0, 10) };
+  });
+}
+
+/** Today's trending searches (Google Trends RSS) for a country. */
+async function dailyTrends({ geo = "US" }) {
+  const g = /^[A-Z]{2}$/.test(String(geo)) ? geo : "US";
+  return cached(`dt|${g}`, 3 * 3600e3, async () => {
+    const xml = await (await fetch(`https://trends.google.com/trending/rss?geo=${g}`, { headers: RS_UA })).text();
+    const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 20).map(([, it]) => ({
+      title: unent((it.match(/<title>([\s\S]*?)<\/title>/) || [])[1]?.replace(/<!\[CDATA\[|\]\]>/g, "").trim()),
+      traffic: (it.match(/<ht:approx_traffic>([^<]+)<\/ht:approx_traffic>/) || [])[1],
+    }));
+    return { geo: g, items: items.filter((i) => i.title) };
+  });
+}
+
+const unent = (s) => (s == null ? s : String(s).replace(/&apos;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
+const ytInitial = (html) => {
+  const m = html.match(/var ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/) || html.match(/ytInitialData"\]\s*=\s*(\{[\s\S]*?\});/);
+  try {
+    return m ? JSON.parse(m[1]) : null;
+  } catch {
+    return null;
+  }
+};
+const parseCount = (s) => {
+  const m = String(s || "").replace(/,/g, "").match(/([\d.]+)\s*([KMB])?/i);
+  if (!m) return null;
+  return Math.round(Number(m[1]) * ({ K: 1e3, M: 1e6, B: 1e9 }[String(m[2] || "").toUpperCase()] || 1));
+};
+function walk(o, key, out = []) {
+  if (!o || typeof o !== "object") return out;
+  if (o[key]) out.push(o[key]);
+  for (const v of Object.values(o)) if (v && typeof v === "object") walk(v, key, out);
+  return out;
+}
+
+/** Channels YouTube returns for a search (its channel filter). */
+async function ytSearchChannels({ q }) {
+  const s = String(q || "").trim().slice(0, 100);
+  if (!s) throw new Error("Type a niche or keyword");
+  return cached(`sc|${s}`, 6 * 3600e3, async () => {
+    const html = await (await fetch(`https://www.youtube.com/results?${new URLSearchParams({ search_query: s, sp: "EgIQAg==" })}`, { headers: RS_UA })).text();
+    const data = ytInitial(html);
+    const channels = walk(data, "channelRenderer").slice(0, 20).map((c) => {
+      const subsText = c.videoCountText?.simpleText || c.subscriberCountText?.simpleText || ""; // YouTube swaps these fields for @handles
+      const handle = c.subscriberCountText?.simpleText?.startsWith("@") ? c.subscriberCountText.simpleText : c.canonicalBaseUrl?.replace(/^\//, "") || "";
+      return {
+        id: c.channelId,
+        title: c.title?.simpleText || "",
+        handle,
+        subscribersText: /subscriber/i.test(subsText) ? subsText : "",
+        subscribers: /subscriber/i.test(subsText) ? parseCount(subsText) : null,
+        description: (c.descriptionSnippet?.runs || []).map((r) => r.text).join("").slice(0, 200),
+        avatar: c.thumbnail?.thumbnails?.slice(-1)[0]?.url?.replace(/^\/\//, "https://") || "",
+      };
+    });
+    return { q: s, channels: channels.filter((c) => c.id) };
+  });
+}
+
+/** One channel's public stats: subscribers, video count, and its 15 latest videos with views. */
+async function ytChannel({ ref }) {
+  let s = String(ref || "").trim();
+  const id0 = s.match(/(UC[\w-]{20,})/)?.[1];
+  const handle = s.match(/@([\w.-]{2,60})/)?.[1];
+  if (!id0 && !handle) throw new Error("Paste a channel link, @handle or channel id");
+  return cached(`ch|${id0 || handle}`, 3600e3, async () => {
+    const page = id0 ? `https://www.youtube.com/channel/${id0}` : `https://www.youtube.com/@${handle}`;
+    const html = await (await fetch(page, { headers: RS_UA })).text();
+    const id = id0 || html.match(/<meta itemprop="identifier" content="(UC[\w-]+)"/)?.[1] || html.match(/"externalId":"(UC[\w-]+)"/)?.[1];
+    if (!id) throw new Error("Couldn't find that channel");
+    const title = html.match(/<meta property="og:title" content="([^"]*)"/)?.[1] || "";
+    const avatar = html.match(/<meta property="og:image" content="([^"]*)"/)?.[1] || "";
+    const subsLabel = html.match(/"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"/)?.[1] || html.match(/([\d.,]+[KMB]?) subscribers/)?.[0] || "";
+    const vids = html.match(/"videosCountText":\{"runs":\[\{"text":"([\d,.KM]+)"/)?.[1] || html.match(/([\d,]+) videos/)?.[1] || "";
+    const desc = html.match(/<meta property="og:description" content="([^"]*)"/)?.[1] || "";
+    const rss = await (await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { headers: RS_UA })).text();
+    const recent = [...rss.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map(([, e]) => ({
+      id: e.match(/<yt:videoId>([^<]+)/)?.[1],
+      title: unent((e.match(/<title>([^<]*)<\/title>/) || [])[1]),
+      published: e.match(/<published>([^<]+)/)?.[1],
+      views: Number(e.match(/<media:statistics views="(\d+)"/)?.[1] || 0),
+      short: /\/shorts\//.test(e) || /#shorts/i.test(e),
+    }));
+    const views = recent.map((v) => v.views).sort((a, b) => a - b);
+    const median = views.length ? views[Math.floor(views.length / 2)] : 0;
+    const avg = views.length ? Math.round(views.reduce((a, b) => a + b, 0) / views.length) : 0;
+    const times = recent.map((v) => Date.parse(v.published)).filter(Boolean).sort((a, b) => b - a);
+    const spanDays = times.length > 1 ? (times[0] - times[times.length - 1]) / 86400e3 : 0;
+    const perWeek = spanDays > 0 ? Math.round(((times.length - 1) / spanDays) * 7 * 10) / 10 : 0;
+    return {
+      id,
+      title: unent(title),
+      handle: handle ? `@${handle}` : "",
+      avatar,
+      description: unent(desc).slice(0, 300),
+      subscribersText: subsLabel,
+      subscribers: parseCount(subsLabel),
+      videoCount: parseCount(vids),
+      recent,
+      medianViews: median,
+      avgViews: avg,
+      uploadsPerWeek: perWeek,
+      lastUpload: times[0] ? new Date(times[0]).toISOString() : null,
+      // videos posted in the last 30 days × median views per video (views on the feed are lifetime views)
+      uploads30d: times.filter((t) => Date.now() - t < 30 * 86400e3).length,
+      monthlyViewsEstimate: Math.round(median * times.filter((t) => Date.now() - t < 30 * 86400e3).length),
+      checkedAt: new Date().toISOString(),
+    };
+  });
+}
+
+async function researchRoute(res, url, body) {
+  const fn = { "/research/trends": trends, "/research/suggest": ytSuggest, "/research/daily": dailyTrends, "/research/channels": ytSearchChannels, "/research/channel": ytChannel }[url];
+  if (!fn) return send(res, 404, { error: "unknown research route" });
+  send(res, 200, await fn(body || {}));
+}
+
 /* ------------------------------- Pixmax ------------------------------- */
 // The Pixmax CLI (pixmax.cmd -> python launcher.py) can't be spawned without a shell, so the bridge runs its
 // launcher directly. Only these fixed, read-only or generate commands are reachable: no free-form arguments.
@@ -487,6 +688,7 @@ http
       if (req.method === "POST" && req.url === "/pixmax") return runPixmax(res, await readBody(req));
       if (req.method === "POST" && ["/media/save", "/media/bytes", "/media/put", "/media/keep"].includes(req.url)) return await refRoute(res, req.url, await readBody(req));
       if (req.method === "POST" && req.url === "/export") return await exportRoute(res, await readBody(req));
+      if (req.method === "POST" && req.url.startsWith("/research/")) return await researchRoute(res, req.url, await readBody(req));
       const m = req.url.match(/^\/mcp\/([^/]+)\/rpc$/);
       if (req.method === "POST" && m) {
         const body = await readBody(req);

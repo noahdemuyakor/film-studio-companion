@@ -19,6 +19,8 @@ const NAV: { label: string; href: string; key: string; badge?: Badge; sep?: bool
   { label: "Topic Video", href: "/topic/", key: "topic", badge: { text: "New", tone: "lime" } },
   { label: "Autopilot", href: "/autopilot/", key: "autopilot", badge: { text: "New", tone: "lime" } },
   { label: "AI Coach", href: "/coach/", key: "coach" },
+  { label: "Faceless Finder", href: "/faceless-finder/", key: "finder" },
+  { label: "Trend Finder", href: "/trend-finder/", key: "trends" },
   { label: "Canvas", href: "/canvas/", key: "canvas", badge: { text: "Top", tone: "lime" } },
   { label: "Short Drama", href: "/short-drama/", key: "drama", badge: { text: "New", tone: "gray" } },
   { label: "Model Hub", href: "/models/", key: "hub", badge: { text: "100+", tone: "gray" } },
