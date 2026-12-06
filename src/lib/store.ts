@@ -6,6 +6,8 @@ import type { CastMember, CinemaSettings, Clip, EngineLog, Episode, LedgerEntry,
 import { PRESET_PLATFORMS } from "./platforms";
 import { DEFAULT_SETTINGS, PRESET_MODELS } from "./presets";
 import { uid } from "./util";
+import type { TopicProject } from "./topic";
+import type { Autopilot } from "./autopilot";
 
 export const VAULT_LIMIT = 50;
 
@@ -116,6 +118,11 @@ export interface StudioState {
   lockPlatform: string;
   bridgeUrl: string;
   bridgeTokenEnc: string;
+  // Topic to Video
+  topicProjects: TopicProject[];
+  activeTopic: string;
+  autopilots: Autopilot[];
+  coachChat: { role: "user" | "assistant"; text: string; at: number }[];
   // misc
   cookieChoice: "" | "accepted" | "dismissed" | "custom";
   set: (p: Partial<StudioState>) => void;
@@ -151,6 +158,10 @@ const initial = () => ({
   canvasPrefs: { lines: "all", minimap: true, playOnHover: true, assistantOpen: true } as StudioState["canvasPrefs"],
   canvasChat: [] as StudioState["canvasChat"],
   clips: [] as Clip[],
+  topicProjects: [] as TopicProject[],
+  activeTopic: "",
+  autopilots: [] as Autopilot[],
+  coachChat: [] as { role: "user" | "assistant"; text: string; at: number }[],
   burnSubtitles: true,
   timelineOpen: true,
   platforms: PRESET_PLATFORMS,

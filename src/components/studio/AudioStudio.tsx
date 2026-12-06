@@ -5,9 +5,10 @@ import { uid } from "@/lib/util";
 import Scene from "../Scene";
 import { Bars, Book, ChevronR, Folder, Image as ImageIcon, Minus, Music, Plus, Sliders, Wave } from "../Icons";
 import { Select } from "../ui";
+import { audioPlatforms, audioSeconds, listVoices, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
 import { ResizeHandle, usePanelSize } from "../Resize";
 
-type Take = { id: string; text: string; voice: string; castId?: string; rate: number; pitch: number; at: number };
+type Take = { id: string; text: string; voice: string; castId?: string; rate: number; pitch: number; at: number; url?: string; seconds?: number; platform?: string };
 
 /** Text to speech for dialogue tracks. Uses the browser's speech engine as the local voice model. */
 export default function AudioStudio() {
@@ -38,7 +39,31 @@ export default function AudioStudio() {
   const [onlyThisVoice, setOnlyThisVoice] = useState(false);
   const member = st.cast.find((c) => c.id === castId);
   const shownTakes = onlyThisVoice ? takes.filter((t) => t.castId === castId && t.voice === voice) : takes;
+  // voice engine: "" = this device's built-in voices (free preview), otherwise a connected platform (real voiceover)
+  const aPfs = audioPlatforms(st.platforms);
+  const [engine, setEngine] = useState("");
+  const enginePf = aPfs.find((p) => p.id === engine);
+  const [pVoices, setPVoices] = useState<Voice[]>([]);
+  const [pVoice, setPVoice] = useState("");
+  const [quote, setQuote] = useState<number | null>(null);
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    if (!enginePf) return;
+    listVoices(enginePf).then((v) => (setPVoices(v), setPVoice((cur) => cur || v[0]?.id || ""))).catch((e) => setBusy(String(e)));
+  }, [enginePf?.id]);
+  useEffect(() => {
+    if (!enginePf || !pVoice || !script.trim()) return setQuote(null);
+    const t = setTimeout(() => quoteVoice(enginePf, [{ text: script, voiceId: pVoice }]).then(setQuote), 700);
+    return () => clearTimeout(t);
+  }, [enginePf?.id, pVoice, script]);
+  const player = useRef<HTMLAudioElement | null>(null);
   const speak = (t: Take) => {
+    if (t.url) {
+      player.current?.pause();
+      player.current = new Audio(t.url);
+      player.current.play().catch(() => {});
+      return;
+    }
     if (typeof speechSynthesis === "undefined") return;
     const u = new SpeechSynthesisUtterance(t.text);
     const v = voices.find((x) => x.name === t.voice);
@@ -48,8 +73,27 @@ export default function AudioStudio() {
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
   };
-  const generate = () => {
+  const generate = async () => {
     if (!script.trim()) return;
+    if (enginePf) {
+      if (!st.liveRenders) return setBusy("Live mode is off: switch it on to record real voiceovers (this spends credits), or pick “This device” for a free preview.");
+      const vo = pVoices.find((v) => v.id === pVoice);
+      setBusy(`Recording on ${enginePf.name}…`);
+      try {
+        for (let k = 0; k < batch; k++) {
+          const r = await makeVoice(enginePf, [{ text: script, voiceId: pVoice, voiceName: vo?.name }], Math.ceil((quote ?? 30) * 1.5) + 2, setBusy);
+          const take: Take = { id: uid("take"), text: script, voice: vo?.name || pVoice, castId, rate: 1, pitch: 1, at: Date.now(), url: r.url, seconds: r.seconds || (await audioSeconds(r.url)), platform: enginePf.name };
+          setTakes((v) => [take, ...v]);
+          if (k === 0) speak(take);
+        }
+        await refreshBalance(enginePf);
+        setBusy("");
+      } catch (e) {
+        setBusy(e instanceof Error ? e.message : String(e));
+      }
+      setPanel("history");
+      return;
+    }
     const made: Take[] = Array.from({ length: batch }, (_, k) => ({ id: uid("take"), text: script, voice, castId, rate: Math.max(0.5, rate - k * 0.05), pitch: pitch ?? member?.voice.pitch ?? 1, at: Date.now() }));
     setTakes((v) => [...made, ...v]);
     setPanel("history");
@@ -59,7 +103,7 @@ export default function AudioStudio() {
     const words = t.text.split(/\s+/).length;
     st.update("clips", (clips) => {
       const end = clips.filter((c) => c.track === "dialogue").reduce((a, c) => Math.max(a, c.start + c.duration), 0);
-      return [...clips, { id: uid("clip"), track: "dialogue", start: end, duration: Math.max(1.5, words / 2.6), label: `${member ? member.name.toUpperCase() + ": " : ""}${t.text.slice(0, 40)}`, seed: words, transition: "cut", subtitle: t.text }];
+      return [...clips, { id: uid("clip"), track: "dialogue", start: end, duration: t.seconds ? t.seconds + 0.2 : Math.max(1.5, words / 2.6), label: `${member ? member.name.toUpperCase() + ": " : ""}${t.text.slice(0, 40)}`, seed: words, transition: "cut", subtitle: t.text, url: t.url }];
     });
   };
 
@@ -104,6 +148,23 @@ export default function AudioStudio() {
             </span>
           </span>
           <ChevronR size={16} className="text-w50" />
+        </div>
+        <div className="shrink-0 rounded-12 bg-w5 px-3 py-2.5 flex flex-col gap-2 text-12">
+          <span className="text-w50">Voice engine</span>
+          <div className="flex flex-wrap gap-1.5">
+            <button onClick={() => setEngine("")} className={`h-7 px-2.5 rounded-6 font-semibold ${!engine ? "bg-white text-dark" : "bg-w10"}`}>This device (free preview)</button>
+            {aPfs.map((p) => (
+              <button key={p.id} onClick={() => setEngine(p.id)} className={`h-7 px-2.5 rounded-6 font-semibold ${engine === p.id ? "bg-white text-dark" : "bg-w10"}`}>{p.name}</button>
+            ))}
+          </div>
+          {enginePf && (
+            <div className="flex items-center gap-1.5">
+              <Select label="Platform voice" value={pVoice} onChange={setPVoice} options={pVoices.map((v) => ({ id: v.id, label: `${v.name}${v.accent ? ` · ${v.accent}` : ""}` }))} className="text-12 flex-1 min-w-0" />
+              <button aria-label="Play voice sample" onClick={() => { const u = pVoices.find((v) => v.id === pVoice)?.preview; if (u) { player.current?.pause(); player.current = new Audio(u); player.current.play().catch(() => {}); } }} className="w-7 h-7 rounded-6 bg-w10">▶</button>
+            </div>
+          )}
+          {enginePf && <span className="text-w50">{quote !== null ? `${quote * batch} credits for ${batch} take${batch > 1 ? "s" : ""}` : "Type a script to see the price"}</span>}
+          {busy && <span className="text-[11px] text-[#ffb347]">{busy}</span>}
         </div>
         <div className="shrink-0 rounded-12 bg-w5 px-3 py-2.5 grid grid-cols-2 gap-2">
           <div>

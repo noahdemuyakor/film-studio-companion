@@ -45,6 +45,34 @@ export default function Timeline({ docked = true }: { docked?: boolean }) {
   const [height, setHeight] = usePanelSize("timeline-height", 300, 180, 640);
   const [monW, setMonW] = usePanelSize("timeline-monitor", 220, 160, 480);
   const [rendering, setRendering] = useState(0);
+  const [mp4, setMp4] = useState<{ busy: boolean; url?: string; err?: string }>({ busy: false });
+  const [aspect, setAspect] = useState<"16:9" | "9:16" | "1:1">("16:9");
+  /** the real cut: clips with media, narration/music/SFX at their times, captions burned in, stitched by the bridge */
+  const exportMp4 = async () => {
+    const st = useStudio.getState();
+    const vids = clips.filter((c) => c.track === "video" && c.url).sort((a, b) => a.start - b.start);
+    if (!vids.length) return setMp4({ busy: false, err: "No clips with media on the video track yet: render shots and send them here." });
+    setMp4({ busy: true });
+    // video clips play back to back in timeline order; audio keeps its own start times
+    const audio = clips.filter((c) => c.track !== "video" && c.url).map((c) => ({ url: c.url!, start: c.start, ...(c.track === "music" ? { loop: true, gain: 0.25 } : {}) }));
+    const subs = clips
+      .filter((c) => (c.track === "dialogue" || c.track === "video") && (c.subtitle || c.track === "dialogue"))
+      .sort((a, b) => a.start - b.start)
+      .map((c) => ({ start: c.start, end: c.start + c.duration, text: c.subtitle || c.label.replace(/^[A-Z ]+:\s*/, "") }));
+    try {
+      const { bridgeHeaders } = await import("@/lib/bridge");
+      const res = await fetch(`${st.bridgeUrl}/export`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(await bridgeHeaders()) },
+        body: JSON.stringify({ name: "final-cut", aspect, clips: vids.map((c) => ({ url: c.url, duration: c.duration })), audio, subtitles: subs, burnSubtitles: burn }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || `Bridge ${res.status}`);
+      setMp4({ busy: false, url: `${st.bridgeUrl}/files/${j.file}` });
+    } catch (e) {
+      setMp4({ busy: false, err: `${e instanceof Error ? e.message : e}. Is the local bridge running?` });
+    }
+  };
   const lane = useRef<HTMLDivElement>(null);
   const total = useMemo(() => Math.max(10, ...clips.map((c) => c.start + c.duration)), [clips]);
 
@@ -207,9 +235,23 @@ export default function Timeline({ docked = true }: { docked?: boolean }) {
           <button onClick={exportSrt} className="h-7 px-2 rounded-6 bg-w5">
             .srt
           </button>
-          <button disabled={!!rendering} onClick={renderWebm} className="h-7 px-2 rounded-6 bg-white text-dark font-semibold">
-            {rendering ? `Rendering ${rendering}%` : "Export final cut"}
+          <button disabled={!!rendering} onClick={renderWebm} title="Colour placeholders with labels and subtitles, made in the browser" className="h-7 px-2 rounded-6 bg-w5">
+            {rendering ? `Rendering ${rendering}%` : "Animatic"}
           </button>
+          <select aria-label="Export aspect ratio" value={aspect} onChange={(e) => setAspect(e.target.value as "16:9")} className="h-7 rounded-6 bg-w5 px-1 outline-none">
+            <option value="16:9">16:9</option>
+            <option value="9:16">9:16</option>
+            <option value="1:1">1:1</option>
+          </select>
+          <button disabled={mp4.busy} onClick={exportMp4} title="Your real clips, voice and music, with captions, as an MP4 (made by the local bridge)" className="h-7 px-2 rounded-6 bg-white text-dark font-semibold disabled:opacity-60">
+            {mp4.busy ? "Exporting…" : "Export MP4"}
+          </button>
+          {mp4.url && (
+            <a href={mp4.url} target="_blank" rel="noreferrer" className="h-7 px-2 rounded-6 bg-[#8db60026] text-lime font-semibold flex items-center">
+              MP4 ↗
+            </a>
+          )}
+          {mp4.err && <span className="text-[11px] text-[#ff5c9a] max-w-[260px] truncate" title={mp4.err}>{mp4.err}</span>}
           {docked && (
             <button aria-label="Collapse timeline" onClick={() => set({ timelineOpen: false })} className="w-7 h-7 rounded-6 bg-w5 grid place-items-center">
               <ChevronD size={14} />
@@ -221,7 +263,14 @@ export default function Timeline({ docked = true }: { docked?: boolean }) {
         <div className="relative hidden md:flex shrink-0 p-2 flex-col gap-2 border-r border-w5" style={{ width: monW }}>
           <ResizeHandle label="Resize timeline monitor" size={monW} setSize={setMonW} def={220} min={160} max={480} className="absolute top-0 bottom-0 -right-1" />
           <div className="relative aspect-video rounded-8 overflow-hidden" style={{ background: vClip ? artGradient(vClip.seed) : "#000" }}>
-            {vClip && <span className="absolute left-1.5 top-1 text-[10px] font-semibold">{vClip.label}</span>}
+            {vClip?.url &&
+              (/\.(mp4|webm|mov)(\?|#|$)/i.test(vClip.url) || /\/videos?\//.test(vClip.url) ? (
+                <video key={vClip.url} src={vClip.url} muted playsInline autoPlay={playing} className="absolute inset-0 w-full h-full object-cover" />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={vClip.url} alt={vClip.label} className="absolute inset-0 w-full h-full object-cover" />
+              ))}
+            {vClip && <span className="absolute left-1.5 top-1 text-[10px] font-semibold drop-shadow">{vClip.label}</span>}
             {burn && sub && <span className="absolute inset-x-2 bottom-1.5 text-center text-[10px] font-semibold bg-black/60 rounded-[3px] px-1 leading-4">{sub}</span>}
           </div>
           {selClip ? (

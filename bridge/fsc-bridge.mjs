@@ -220,6 +220,124 @@ async function refRoute(res, url, body) {
   send(res, 404, { error: "unknown route" });
 }
 
+/* ------------------------------ MP4 export ------------------------------ */
+// Stitches real clips (videos, or stills with a slow zoom), narration, music and burned-in captions into one MP4
+// with ffmpeg. ffmpeg is a fixed internal command run without a shell; media comes only from data: URLs, https
+// links or this bridge's own served files.
+const EXPORTS = join(OUT, "exports");
+mkdirSync(EXPORTS, { recursive: true });
+const MAX_EXPORT_MEDIA = 300 * 1024 * 1024;
+const extFor = (type, src) =>
+  ({ "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov", "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/mp4": ".m4a", "audio/aac": ".aac", "audio/ogg": ".ogg", "audio/webm": ".webm" })[type] ||
+  (String(src).match(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)(\?|#|$)/i)?.[0].replace(/[?#]$/, "") ?? ".bin");
+
+async function exportBytes(src) {
+  const s = String(src || "");
+  const m = s.match(/^data:([^;,]+)?(;base64)?,(.*)$/s);
+  if (m) return { buf: m[2] ? Buffer.from(m[3], "base64") : Buffer.from(decodeURIComponent(m[3])), type: m[1] || "application/octet-stream" };
+  const own = s.match(/^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)\/files\/([^?#]+)/i);
+  if (own && Number(own[1]) === PORT) {
+    const p = resolve(OUT, decodeURIComponent(own[2]));
+    if (!p.startsWith(OUT + sep) || !existsSync(p)) throw new Error("A bridge file in the edit no longer exists");
+    return { buf: readFileSync(p), type: MIME[extname(p).toLowerCase()] || "application/octet-stream" };
+  }
+  if (!/^https:\/\//i.test(s)) throw new Error("Only data:, https: or this bridge's own files can go into an export");
+  const r = await fetch(s, { redirect: "follow" });
+  if (!r.ok) throw new Error(`Couldn't download a clip (${r.status})`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > MAX_EXPORT_MEDIA) throw new Error("A clip is larger than 300 MB");
+  return { buf, type: (r.headers.get("content-type") || "application/octet-stream").split(";")[0] };
+}
+
+function ffmpeg(args, cwd) {
+  return new Promise((ok, fail) => {
+    const child = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { shell: false, cwd });
+    let err = "";
+    child.stderr.on("data", (d) => (err += d).length > 8000 && (err = err.slice(-8000)));
+    child.on("error", (e) => fail(new Error(`ffmpeg couldn't start: ${e.message}. Install ffmpeg and restart the bridge.`)));
+    child.on("close", (code) => (code === 0 ? ok() : fail(new Error(`ffmpeg failed: ${err.trim().slice(-600)}`))));
+  });
+}
+
+const srtTime = (t) => {
+  const ms = Math.max(0, Math.round(t * 1000));
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+};
+
+async function exportRoute(res, body) {
+  const vertical = body.aspect === "9:16";
+  const square = body.aspect === "1:1";
+  const W = square ? 1080 : vertical ? 1080 : 1920;
+  const H = square ? 1080 : vertical ? 1920 : 1080;
+  const clips = (Array.isArray(body.clips) ? body.clips : []).filter((c) => c && c.url && Number(c.duration) > 0).slice(0, 400);
+  if (!clips.length) return send(res, 400, { error: "The edit has no clips with media" });
+  const audio = (Array.isArray(body.audio) ? body.audio : []).filter((a) => a && a.url).slice(0, 400);
+  const subs = (Array.isArray(body.subtitles) ? body.subtitles : []).filter((s) => s && String(s.text || "").trim());
+  const work = join(EXPORTS, `work-${randomBytes(6).toString("hex")}`);
+  mkdirSync(work, { recursive: true });
+  // 1. every clip becomes a same-size, same-rate, silent segment of its exact length
+  const segs = [];
+  for (const [i, c] of clips.entries()) {
+    const { buf, type } = await exportBytes(c.url);
+    const src = join(work, `in${i}${extFor(type, c.url)}`);
+    writeFileSync(src, buf);
+    const d = Math.min(600, Number(c.duration)).toFixed(3);
+    const fit = `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1`;
+    const seg = `seg${i}.mp4`;
+    if (/^image\//.test(type) || /\.(png|jpe?g|webp)$/i.test(src)) {
+      // a slow push-in so stills don't sit dead on screen
+      const frames = Math.max(1, Math.round(Number(d) * 30));
+      await ffmpeg(["-loop", "1", "-i", src, "-t", d, "-vf", `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=30,setsar=1`, "-r", "30", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", seg], work);
+    } else {
+      await ffmpeg(["-stream_loop", "-1", "-i", src, "-t", d, "-vf", `${fit},fps=30`, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", seg], work);
+    }
+    segs.push(seg);
+  }
+  writeFileSync(join(work, "list.txt"), segs.map((s) => `file '${s}'`).join("\n"));
+  await ffmpeg(["-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "video.mp4"], work);
+  const total = clips.reduce((a, c) => a + Number(c.duration), 0);
+  // 2. narration at its start times, music under it (quieter, looped to the end)
+  const inputs = ["-i", "video.mp4"];
+  const parts = [];
+  for (const [i, a] of audio.entries()) {
+    const { buf, type } = await exportBytes(a.url);
+    const f = `a${i}${extFor(type, a.url)}`;
+    writeFileSync(join(work, f), buf);
+    if (a.loop) inputs.push("-stream_loop", "-1");
+    inputs.push("-i", f);
+    const vol = Math.max(0, Math.min(2, Number(a.gain ?? (a.loop ? 0.22 : 1))));
+    const delay = Math.max(0, Math.round(Number(a.start || 0) * 1000));
+    parts.push(`[${i + 1}:a]aresample=48000,volume=${vol},adelay=${delay}|${delay},atrim=0:${total.toFixed(3)}[m${i}]`);
+  }
+  // 3. captions burned in from an .srt next to the work files (relative path avoids Windows drive-letter escaping)
+  let vf = null;
+  if (subs.length && body.burnSubtitles !== false && body.captionStyle !== "none") {
+    writeFileSync(join(work, "subs.srt"), subs.map((s, i) => `${i + 1}\n${srtTime(s.start)} --> ${srtTime(s.end)}\n${String(s.text).trim()}\n`).join("\n"));
+    // caption looks: clean (white, outline), boxed (black box), yellow, bold pop (big), minimal (small, thin)
+    const look = String(body.captionStyle || "clean");
+    const base = vertical ? 13 : 20;
+    const st = {
+      clean: { size: base, bold: 1, colour: "&H00FFFFFF", border: 1, outline: 2 },
+      boxed: { size: base, bold: 1, colour: "&H00FFFFFF", border: 3, outline: 1 },
+      yellow: { size: base + 1, bold: 1, colour: "&H0000E5FF", border: 1, outline: 2 },
+      pop: { size: Math.round(base * 1.35), bold: 1, colour: "&H00FFFFFF", border: 1, outline: 3 },
+      minimal: { size: Math.round(base * 0.8), bold: 0, colour: "&H00FFFFFF", border: 1, outline: 1 },
+    }[look] || { size: base, bold: 1, colour: "&H00FFFFFF", border: 1, outline: 2 };
+    vf = `subtitles=subs.srt:force_style='FontName=Arial,FontSize=${st.size},Bold=${st.bold},PrimaryColour=${st.colour},OutlineColour=&H00000000,BackColour=&H99000000,BorderStyle=${st.border},Outline=${st.outline},Shadow=0,Alignment=2,MarginV=${vertical ? 120 : 60}'`;
+  }
+  const name = `${String(body.name || "film").replace(/[^\w-]+/g, "-").slice(0, 60) || "film"}-${randomBytes(3).toString("hex")}.mp4`;
+  const outPath = join(EXPORTS, name);
+  const args = [...inputs];
+  if (parts.length) args.push("-filter_complex", `${parts.join(";")};${parts.map((_, i) => `[m${i}]`).join("")}amix=inputs=${parts.length}:normalize=0:duration=longest[aout]`);
+  if (vf) args.push("-vf", vf);
+  args.push("-map", "0:v");
+  if (parts.length) args.push("-map", "[aout]", "-c:a", "aac", "-b:a", "192k");
+  args.push("-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20", "-t", total.toFixed(3), "-movflags", "+faststart", outPath);
+  await ffmpeg(args, work);
+  send(res, 200, { file: `exports/${name}`, seconds: Math.round(total * 10) / 10 });
+}
+
 /* ------------------------------- Pixmax ------------------------------- */
 // The Pixmax CLI (pixmax.cmd -> python launcher.py) can't be spawned without a shell, so the bridge runs its
 // launcher directly. Only these fixed, read-only or generate commands are reachable: no free-form arguments.
@@ -368,6 +486,7 @@ http
       if (req.method === "POST" && req.url === "/media/import") return importMedia(res, await readBody(req));
       if (req.method === "POST" && req.url === "/pixmax") return runPixmax(res, await readBody(req));
       if (req.method === "POST" && ["/media/save", "/media/bytes", "/media/put", "/media/keep"].includes(req.url)) return await refRoute(res, req.url, await readBody(req));
+      if (req.method === "POST" && req.url === "/export") return await exportRoute(res, await readBody(req));
       const m = req.url.match(/^\/mcp\/([^/]+)\/rpc$/);
       if (req.method === "POST" && m) {
         const body = await readBody(req);

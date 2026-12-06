@@ -3,6 +3,7 @@ import NextLink from "next/link";
 import { useState } from "react";
 import { Building, Close, Crown, Logo, Tag } from "./Icons";
 import WalletBar from "./WalletBar";
+import AutopilotRunner from "./AutopilotRunner";
 import { useHydrated } from "./Hydrate";
 import { useStudio } from "@/lib/store";
 
@@ -15,9 +16,13 @@ const NAV: { label: string; href: string; key: string; badge?: Badge; sep?: bool
   { label: "MCP", href: "/settings/#platforms", key: "platforms" },
   { label: "API", href: "/models/", key: "models", sep: true },
   { label: "Cinema Studio", href: "/ai/video/", key: "cinema" },
+  { label: "Topic Video", href: "/topic/", key: "topic", badge: { text: "New", tone: "lime" } },
+  { label: "Autopilot", href: "/autopilot/", key: "autopilot", badge: { text: "New", tone: "lime" } },
+  { label: "AI Coach", href: "/coach/", key: "coach" },
   { label: "Canvas", href: "/canvas/", key: "canvas", badge: { text: "Top", tone: "lime" } },
   { label: "Short Drama", href: "/short-drama/", key: "drama", badge: { text: "New", tone: "gray" } },
   { label: "Model Hub", href: "/models/", key: "hub", badge: { text: "100+", tone: "gray" } },
+  { label: "Prompts", href: "/prompts/", key: "prompts" },
   { label: "Timeline", href: "/short-drama/#timeline", key: "timeline" },
   { label: "Vault", href: "/ai/video/#vault", key: "vault" },
   { label: "Engine", href: "/settings/", key: "engine" },
@@ -104,6 +109,7 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
           </ul>
         </nav>
         <div className="flex items-center gap-3 shrink-0 mr-4">
+          <AutopilotRunner />
           <WalletBar />
           <NextLink href="/settings/" className="hidden lg:flex items-center gap-1 h-6 text-14 font-medium text-w30 hover:text-white">
             <Building size={13} /> Enterprise

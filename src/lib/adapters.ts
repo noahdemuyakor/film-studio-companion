@@ -24,10 +24,10 @@ export function detectAdapter(pf: Pick<Platform, "tools"> & Partial<Pick<Platfor
 }
 
 export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
-function parse<T = Record<string, unknown>>(t: string): T | null {
+export function parse<T = Record<string, unknown>>(t: string): T | null {
   try {
     return JSON.parse(t) as T;
   } catch {
@@ -41,7 +41,7 @@ function parse<T = Record<string, unknown>>(t: string): T | null {
 }
 
 /** tools/call that throws the tool's own message when it reports an error */
-async function call(pf: Platform, name: string, args: Record<string, unknown>): Promise<string> {
+export async function call(pf: Platform, name: string, args: Record<string, unknown>): Promise<string> {
   const r = (await mcpRpc(pf, "tools/call", { name, arguments: args })) as { isError?: boolean } | null;
   const text = textOf(r);
   if (r?.isError) throw new Error(`${pf.name}: ${text.slice(0, 300) || `${name} failed`}`);

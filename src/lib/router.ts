@@ -5,7 +5,7 @@ import type { CastMember, CinemaSettings, MediaInput, ModelDef, RouteMode, Route
 import { executeOnPlatform, planRoute } from "./bridge";
 import { decryptSecret } from "./secure";
 import { getPath, hash, setPath, uid } from "./util";
-import { compilePrompt, continuity } from "./engine";
+import { compilePrompt, continuity, continuityLocal } from "./engine";
 import { useStudio } from "./store";
 
 export type Controls = Partial<Record<string, unknown>>;
@@ -72,6 +72,8 @@ export interface ProduceInput {
   onLine?: (l: string) => void;
   /** images wired into the render: first frame and references */
   media?: MediaInput[];
+  /** the prompt is already final (written by Claude upstream): skip the per-shot Claude rewrite */
+  fast?: boolean;
 }
 
 /** Full pipeline: Continuity Guardian → Optical Prompt Compiler → payload mapping → provider dispatch. */
@@ -79,8 +81,9 @@ export async function produceShot(input: ProduceInput, onStage?: (s: Shot["statu
   const { model } = input;
   let settings = input.settings;
   onStage?.("compiling");
-  const cont = await continuity(input.cast, input.refs, settings, input.prev);
-  const compiled = await compilePrompt(input.prompt, settings, model, cont.value);
+  const cont = input.fast ? { value: continuityLocal(input.cast, input.refs, settings, input.prev), mode: "local" as const } : await continuity(input.cast, input.refs, settings, input.prev);
+  const compiled = input.fast ? { value: cont.value && input.cast.length ? `${input.prompt}
+${cont.value}` : input.prompt, mode: "local" as const } : await compilePrompt(input.prompt, settings, model, cont.value);
   onStage?.("rendering", { compiled: compiled.value, continuity: cont.value });
   const asked = Math.min(30, settings.duration + (input.extendBack || 0) + (input.extendForward || 0));
   // keep the clip to a length the model really accepts (some go to 30 s, some only 8)
