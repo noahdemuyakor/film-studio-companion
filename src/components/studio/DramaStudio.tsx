@@ -99,8 +99,44 @@ export default function DramaStudio() {
   /* ---------------- cast in this episode ---------------- */
   const inEpisode = useMemo(() => {
     const names = new Set((ep?.scenes || []).flatMap((sc) => [...sc.dialogue.map((d) => d.character.toLowerCase()), ...sc.shots.flatMap((s) => s.characters.map((c) => c.toLowerCase()))]));
-    return st.cast.filter((c) => names.has(c.name.toLowerCase()));
-  }, [ep?.scenes, st.cast]);
+    const extra = new Set(ep?.castIds || []);
+    return st.cast.filter((c) => names.has(c.name.toLowerCase()) || extra.has(c.id));
+  }, [ep?.scenes, ep?.castIds, st.cast]);
+  const addCharacter = (existingId?: string) => {
+    if (!ep) return;
+    let id = existingId;
+    if (!id) {
+      const w = { id: uid("w"), name: "Default", description: "" };
+      const n = st.cast.length + 1;
+      const c: CastMember = { id: uid("cast"), name: `Character ${n}`, role: "Character", face: "", wardrobe: [w], activeWardrobe: w.id, voice: { name: "Neutral", style: "natural", pitch: 1 }, styleTags: [], locked: false, color: PALETTE[n % PALETTE.length] };
+      st.update("cast", (v) => [...v, c]);
+      id = c.id;
+    }
+    patchEp({ castIds: [...new Set([...(ep.castIds || []), id])] });
+  };
+  const removeFromEpisode = (c: CastMember) => {
+    const named = (ep?.scenes || []).some((sc) => sc.dialogue.some((d) => d.character.toLowerCase() === c.name.toLowerCase()) || sc.shots.some((s) => s.characters.some((x) => x.toLowerCase() === c.name.toLowerCase())));
+    if (named) return setMsg(`${c.name} is in the script, so they stay in this episode. Remove their lines and shots in the Storyboard first.`);
+    patchEp({ castIds: (ep?.castIds || []).filter((x) => x !== c.id) });
+  };
+  const others = st.cast.filter((c) => !inEpisode.some((x) => x.id === c.id));
+  /** rename everywhere in this episode: their lines and shots follow the new name */
+  const rename = (c: CastMember, name: string) => {
+    const old = c.name.toLowerCase();
+    patchCast(c.id, { name });
+    if (!ep) return;
+    useStudio.getState().update("episodes", (v) =>
+      v.map((e) =>
+        e.id === ep.id
+          ? {
+              ...e,
+              castIds: [...new Set([...(e.castIds || []), c.id])],
+              scenes: e.scenes.map((sc) => ({ ...sc, dialogue: sc.dialogue.map((d) => (d.character.toLowerCase() === old ? { ...d, character: name } : d)), shots: sc.shots.map((sp) => ({ ...sp, characters: sp.characters.map((x) => (x.toLowerCase() === old ? name : x)) })) })),
+            }
+          : e,
+      ),
+    );
+  };
   const patchCast = (id: string, p: Partial<CastMember>) => st.update("cast", (v) => v.map((c) => (c.id === id ? { ...c, ...p } : c)));
   const aPfs = audioPlatforms(st.platforms);
   const [voices, setVoices] = useState<Record<string, Voice[]>>({});
@@ -408,7 +444,13 @@ export default function DramaStudio() {
         {/* ---------------- 2 · Cast ---------------- */}
         {step === 1 && ep && (
           <section className="flex flex-col gap-3">
-            <p className="text-13 text-w60">Everyone in this episode. Describe how they look, make a portrait to lock their face across every shot, and pick a voice for their lines.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="flex-1 min-w-[260px] text-13 text-w60">Everyone in this episode ({inEpisode.length}). Describe how they look, make a portrait to lock their face across every shot, and pick a voice for their lines. Add as many characters as the story needs.</p>
+              <button onClick={() => addCharacter()} className="h-9 px-4 rounded-10 bg-lime text-dark text-13 font-bold">+ Add character</button>
+              {others.length > 0 && (
+                <Select label="Add an existing character" value="" onChange={(v) => v && addCharacter(v)} options={[{ id: "", label: `+ From your cast (${others.length})…` }, ...others.map((c) => ({ id: c.id, label: c.name }))]} className="text-13 w-56 h-9 rounded-10 bg-w5 px-2" />
+              )}
+            </div>
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
               {inEpisode.map((c) => {
                 const vlist = voices[c.voicePf || aPfs[0]?.id || ""] || [];
@@ -420,9 +462,12 @@ export default function DramaStudio() {
                         {c.portraitUrl ? <img src={c.portraitUrl} alt={c.name} className="w-full h-full object-cover" /> : <span className="text-24 font-bold" style={{ color: c.color }}>{c.name[0]}</span>}
                       </div>
                       <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-                        <input aria-label="Name" value={c.name} onChange={(e) => patchCast(c.id, { name: e.target.value })} className="bg-transparent outline-none text-16 font-bold" />
+                        <input aria-label="Name" value={c.name} onChange={(e) => rename(c, e.target.value)} className="bg-transparent outline-none text-16 font-bold" />
                         <input aria-label="Role" value={c.role} onChange={(e) => patchCast(c.id, { role: e.target.value })} placeholder="Role, e.g. the heroine" className="h-7 rounded-6 bg-black/20 px-2 text-12 outline-none" />
-                        <span className={`text-[11px] ${c.portraitUrl ? "text-lime" : "text-w40"}`}>{c.portraitUrl ? "✓ Face locked" : "No portrait yet"}</span>
+                        <span className="flex items-center gap-2">
+                          <span className={`text-[11px] ${c.portraitUrl ? "text-lime" : "text-w40"}`}>{c.portraitUrl ? "✓ Face locked" : "No portrait yet"}</span>
+                          <button onClick={() => removeFromEpisode(c)} className="ml-auto text-[11px] text-w40 hover:text-white">Remove</button>
+                        </span>
                       </div>
                     </div>
                     <textarea aria-label="Look" value={c.face} onChange={(e) => patchCast(c.id, { face: e.target.value })} placeholder="Looks: age, skin tone, hair, features, e.g. late 20s, dark skin, short natural hair, warm brown eyes" className="h-16 rounded-8 bg-black/20 p-2 text-12 outline-none resize-y" />
@@ -442,6 +487,7 @@ export default function DramaStudio() {
                   </div>
                 );
               })}
+              <button onClick={() => addCharacter()} className="rounded-16 border border-dashed border-w10 min-h-[200px] text-14 text-w50 hover:text-white hover:border-w20">+ Add character</button>
             </div>
             <button onClick={() => setStep(2)} className="self-end h-10 px-5 rounded-10 bg-lime text-dark font-bold">Storyboard →</button>
           </section>
@@ -463,7 +509,10 @@ export default function DramaStudio() {
                 <div className="flex flex-col gap-1">
                   {sc.dialogue.map((l, i) => (
                     <div key={i} className="flex items-center gap-2 text-12">
-                      <span className="w-20 shrink-0 font-bold truncate" style={{ color: st.cast.find((c) => c.name.toLowerCase() === l.character.toLowerCase())?.color }}>{l.character}</span>
+                      <select aria-label="Who speaks" value={inEpisode.find((c) => c.name.toLowerCase() === l.character.toLowerCase())?.name || l.character} onChange={(e) => setScene(sc.id, { dialogue: sc.dialogue.map((d, k) => (k === i ? { ...d, character: e.target.value, voiceUrl: undefined, voiceSeconds: undefined } : d)) })} className="w-24 shrink-0 h-7 rounded-6 bg-black/20 px-1 font-bold outline-none" style={{ color: st.cast.find((c) => c.name.toLowerCase() === l.character.toLowerCase())?.color }}>
+                        {!inEpisode.some((c) => c.name.toLowerCase() === l.character.toLowerCase()) && <option value={l.character}>{l.character}</option>}
+                        {inEpisode.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                      </select>
                       <input aria-label="Line" value={l.line} onChange={(e) => setScene(sc.id, { dialogue: sc.dialogue.map((d, k) => (k === i ? { ...d, line: e.target.value, voiceUrl: undefined, voiceSeconds: undefined } : d)) })} className="flex-1 h-7 rounded-6 bg-black/20 px-2 outline-none" />
                       {l.voiceUrl && <button onClick={() => play(l.voiceUrl)} className="text-lime">▶</button>}
                       <button aria-label="Remove line" onClick={() => setScene(sc.id, { dialogue: sc.dialogue.filter((_, k) => k !== i) })} className="text-w40 hover:text-white">✕</button>

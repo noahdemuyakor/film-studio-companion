@@ -215,6 +215,7 @@ export interface Episode {
   /** this project's own timeline (saved when you switch projects) */
   clips?: Clip[];
   // Short Drama settings
+  castIds?: string[]; // characters added to this episode by hand (as well as everyone the script names)
   aspect?: string;
   style?: string;
   genre?: string;
