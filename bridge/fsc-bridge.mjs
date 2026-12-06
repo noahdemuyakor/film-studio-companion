@@ -348,7 +348,9 @@ const cached = async (key, ms, fn) => {
   const hit = rsCache.get(key);
   if (hit && Date.now() - hit.at < ms) return hit.value;
   const value = await fn();
-  rsCache.set(key, { at: Date.now(), value });
+  // never keep an empty answer: it is more often a hiccup than the truth
+  const empty = value && typeof value === "object" && Object.values(value).some((v) => Array.isArray(v) && v.length === 0) && !Object.values(value).some((v) => Array.isArray(v) && v.length > 0);
+  if (!empty) rsCache.set(key, { at: Date.now(), value });
   if (rsCache.size > 500) rsCache.delete(rsCache.keys().next().value);
   return value;
 };
@@ -438,12 +440,28 @@ async function dailyTrends({ geo = "US" }) {
 
 const unent = (s) => (s == null ? s : String(s).replace(/&apos;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
 const ytInitial = (html) => {
-  const m = html.match(/var ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/) || html.match(/ytInitialData"\]\s*=\s*(\{[\s\S]*?\});/);
-  try {
-    return m ? JSON.parse(m[1]) : null;
-  } catch {
-    return null;
+  // find "ytInitialData = {" and read up to its matching brace (strings and escapes respected)
+  const at = html.search(/ytInitialData"?\]?\s*=\s*\{/);
+  if (at < 0) return null;
+  const start = html.indexOf("{", at);
+  let depth = 0;
+  let inStr = false;
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (inStr) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') inStr = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) {
+      try {
+        return JSON.parse(html.slice(start, i + 1));
+      } catch {
+        return null;
+      }
+    }
   }
+  return null;
 };
 const parseCount = (s) => {
   const m = String(s || "").replace(/,/g, "").match(/([\d.]+)\s*([KMB])?/i);
@@ -494,8 +512,12 @@ async function ytChannel({ ref }) {
     if (!id) throw new Error("Couldn't find that channel");
     const title = html.match(/<meta property="og:title" content="([^"]*)"/)?.[1] || "";
     const avatar = html.match(/<meta property="og:image" content="([^"]*)"/)?.[1] || "";
-    const subsLabel = html.match(/"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"/)?.[1] || html.match(/([\d.,]+[KMB]?) subscribers/)?.[0] || "";
-    const vids = html.match(/"videosCountText":\{"runs":\[\{"text":"([\d,.KM]+)"/)?.[1] || html.match(/([\d,]+) videos/)?.[1] || "";
+    // the channel's own counts sit in its page header ("@handle • 15.6M subscribers • 12K videos"); other
+    // subscriber counts further down belong to featured channels, so the header is read first
+    const hi = html.indexOf("pageHeaderViewModel");
+    const header = (hi >= 0 ? html.slice(hi, hi + 40000) : "").replace(/[‎‏⁦-⁩]/g, "");
+    const subsLabel = header.match(/([\d.,]+[KMB]?) subscribers/)?.[0] || html.match(/"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"/)?.[1] || "";
+    const vids = header.match(/([\d.,]+[KMB]?) videos/)?.[1] || html.match(/"videosCountText":\{"runs":\[\{"text":"([\d,.KM]+)"/)?.[1] || "";
     const desc = html.match(/<meta property="og:description" content="([^"]*)"/)?.[1] || "";
     const rss = await (await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { headers: RS_UA })).text();
     const recent = [...rss.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map(([, e]) => ({
