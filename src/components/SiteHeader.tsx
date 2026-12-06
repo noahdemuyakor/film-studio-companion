@@ -93,7 +93,7 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
     <div className="relative z-40">
       {promo !== "none" && <PromoBar slim={promo === "slim"} noLg={promo === "app-md"} />}
       {/* desktop / tablet */}
-      <header className="hidden md:flex min-h-9 py-1 items-start gap-2 text-soft bg-ink">
+      <header className="hidden lg:flex min-h-9 py-1 items-start gap-2 text-soft bg-ink">
         <NextLink href="/" aria-label="Film Studio Companion home" className="shrink-0 w-5 h-5 ml-4 mt-1.5">
           <Logo size={20} />
         </NextLink>
@@ -129,7 +129,7 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
         </div>
       </header>
       {/* phone */}
-      <header className="md:hidden flex h-[52px] items-center gap-2 bg-ink">
+      <header className="lg:hidden flex h-[52px] items-center gap-2 bg-ink">
         <button aria-label={menu ? "Close menu" : "Open menu"} aria-expanded={menu} onClick={() => setMenu(!menu)} className="ml-2 w-10 h-10 grid place-items-center rounded-10 hover:bg-w5">
           {menu ? (
             <Close size={20} />
@@ -159,7 +159,7 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
         )}
       </header>
       {menu && (
-        <div className="md:hidden fixed inset-x-0 top-[52px] bottom-0 z-50 bg-ink/95 backdrop-blur-xl overflow-y-auto">
+        <div className="lg:hidden fixed inset-x-0 top-[52px] bottom-0 z-50 bg-ink/95 backdrop-blur-xl overflow-y-auto">
           <div className="p-4 flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2">
               <WalletBar />
@@ -169,7 +169,7 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
             {GROUPS.map((g) => (
               <section key={g.id}>
                 <p className="text-[11px] font-semibold tracking-wider text-w40 uppercase mb-1.5">{g.name}</p>
-                <ul className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
                   {NAV.filter((n) => n.group === g.id).map((n) => (
                     <li key={n.key}>
                       <NextLink href={n.href} onClick={() => setMenu(false)} className={`h-11 px-3 rounded-10 flex items-center gap-1.5 text-14 font-semibold ${active === n.key ? "bg-[#8db60026] text-lime" : "bg-w5 text-white hover:bg-w10"}`}>
