@@ -68,6 +68,18 @@ export function HowItWorks() {
   );
 }
 
+/** One-tap looks: each sets a matching camera, lens, light, motion and tempo. Fine-tune under "Camera, lens & motion". */
+const LOOKS: { name: string; hint: string; set: Partial<CinemaSettings> }[] = [
+  { name: "Cinematic", hint: "Golden light, anamorphic, slow push", set: { genre: "Drama", camera: "35mm Film", lens: "Anamorphic", aperture: "f/2", focal: 35, lighting: "Golden Hour", moves: [{ type: "Dolly In", amount: 40 }], tempo: 35 } },
+  { name: "Documentary", hint: "Natural, handheld, real", set: { genre: "Documentary", camera: "Modern Digital", lens: "Clean Spherical", aperture: "f/4", focal: 24, lighting: "Overcast Soft", moves: [{ type: "Handheld", amount: 35 }], tempo: 40 } },
+  { name: "Thriller", hint: "Low-key, tight, tense", set: { genre: "Thriller", camera: "Classic 16mm Film", lens: "Vintage Prime", aperture: "f/1.4", focal: 50, lighting: "Low-Key Noir", moves: [{ type: "Dolly In", amount: 60 }], tempo: 75 } },
+  { name: "Romance", hint: "Soft, warm, dreamy", set: { genre: "Romance", camera: "35mm Film", lens: "Warm Cinema Prime", aperture: "f/1.4", focal: 85, lighting: "Golden Hour", moves: [{ type: "Orbit", amount: 30 }], tempo: 25 } },
+  { name: "Action", hint: "Fast, wide, energetic", set: { genre: "Action", camera: "Modular 8K Digital", lens: "Clean Spherical", aperture: "f/5.6", focal: 24, lighting: "High-Key Studio", moves: [{ type: "Pan Right", amount: 70 }, { type: "Handheld", amount: 50 }], tempo: 90 } },
+  { name: "Horror", hint: "Moonlight, slow creep", set: { genre: "Horror", camera: "Classic 16mm Film", lens: "Vintage Prime", aperture: "f/2", focal: 35, lighting: "Moonlight Blue", moves: [{ type: "Dolly In", amount: 20 }], tempo: 60 } },
+  { name: "Sci-fi", hint: "Neon night, wide crane", set: { genre: "Sci-Fi", camera: "Modular 8K Digital", lens: "Anamorphic", aperture: "f/2.8", focal: 24, lighting: "Neon Night", moves: [{ type: "Crane Up", amount: 50 }], tempo: 55 } },
+  { name: "Vintage", hint: "8mm home-movie feel", set: { genre: "Drama", camera: "8mm Vintage", lens: "Vintage Prime", aperture: "f/2.8", focal: 35, lighting: "Overcast Soft", moves: [{ type: "Handheld", amount: 45 }], tempo: 40 } },
+];
+
 export default function CinemaStudio() {
   const st = useStudio();
   const hydrated = useHydrated();
@@ -169,34 +181,49 @@ export default function CinemaStudio() {
 
   const left = (
     <div className="h-full flex flex-col rounded-16 bg-[#262d32] border border-w5 overflow-hidden">
-      <div className="flex items-end gap-3 px-2 border-b border-w5">
-        {(
-          [
-            ["create", "Create Video"],
-            ["optics", "Optical Stack"],
-            ["continuity", "Continuity"],
-          ] as [Tab, string][]
-        ).map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)} className={`h-[46px] px-1 text-14 font-medium border-b-2 ${tab === k ? "border-white text-white" : "border-transparent text-w50"}`}>
-            {l}
-          </button>
-        ))}
+      <div className="flex items-center gap-3 px-3 h-12 border-b border-w5">
+        <p className="text-14 font-semibold">Make a shot</p>
         <button aria-label="Close controls" onClick={() => setSheet(false)} className="md:hidden ml-auto mb-3">
           <Close size={18} />
         </button>
       </div>
       <div className="thin-scroll flex-1 overflow-y-auto p-2 flex flex-col gap-2">
-        {tab === "create" && (
+        {(
           <>
-            <Scene name="cafe" className="h-[130px] rounded-12 shrink-0">
-              <button onClick={() => setTab("optics")} className="absolute right-2 top-2 h-7 px-2.5 rounded-8 bg-[#00000099] text-12 font-semibold">
-                ✎ Change
-              </button>
-              <span className="absolute left-3 bottom-6 font-display font-bold text-20 text-lime uppercase">{s.genre === "Drama" ? "General" : s.genre}</span>
-              <span className="absolute left-3 bottom-2.5 text-12 text-white/80">
-                {model.name} · {s.camera}
-              </span>
-            </Scene>
+            <div className="shrink-0 rounded-12 bg-w5 p-3">
+              <p className="text-14 font-semibold">1 · Describe the shot</p>
+              <textarea
+                aria-label="Prompt"
+                value={st.prompt}
+                onChange={(e) => st.set({ prompt: e.target.value })}
+                placeholder="Describe the shot you want — e.g. “Maya walks the pier at golden hour, scanning the boats”. Claude adds camera, lens and continuity details."
+                className="mt-2 w-full h-[84px] bg-transparent resize-none outline-none text-14 leading-5 placeholder:text-w50"
+              />
+              <div className="flex gap-1.5">
+                <button onClick={previewPrompt} className="h-7 px-2 rounded-8 bg-w5 text-12 font-semibold flex items-center gap-1">
+                  <At size={12} /> Preview Claude's prompt
+                </button>
+                <button onClick={() => setS({ audio: !s.audio })} className="h-7 px-2 rounded-8 bg-w5 text-12 font-semibold flex items-center gap-1">
+                  <Speaker size={12} /> {s.audio ? "On" : "Off"}
+                </button>
+              </div>
+              {preview && <pre className="mt-2 whitespace-pre-wrap text-[11px] leading-4 text-w60 bg-black/30 rounded-8 p-2 max-h-[180px] overflow-y-auto thin-scroll">{preview}</pre>}
+            </div>
+            <div className="shrink-0 rounded-12 bg-w5 p-3">
+              <p className="text-14 font-semibold mb-2">2 · Pick a look</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {LOOKS.map((l) => {
+                  const on = s.genre === l.set.genre && s.lighting === l.set.lighting && s.camera === l.set.camera;
+                  return (
+                    <button key={l.name} onClick={() => setS(l.set)} title={l.hint} className={`text-left rounded-8 px-2 py-1.5 ${on ? "bg-white text-dark" : "bg-black/20 hover:bg-w10"}`}>
+                      <span className="block text-12 font-bold">{l.name}</span>
+                      <span className={`block text-[10px] ${on ? "text-dark/60" : "text-w50"}`}>{l.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[11px] text-w50">{s.camera} · {s.lens} · {s.lighting} · {s.moves.map((m) => m.type).join(" + ")}</p>
+            </div>
             <div className="grid grid-cols-2 gap-1 p-0.5 rounded-10 bg-w5 shrink-0">
               <button onClick={() => setRefMode("refs")} className={`h-[33px] rounded-8 text-12 font-semibold ${refMode === "refs" ? "bg-w10" : "text-w50"}`}>
                 ⧉ References
@@ -208,9 +235,9 @@ export default function CinemaStudio() {
             {refMode === "refs" ? (
               <div className="shrink-0 flex flex-col gap-1">
                 <RefPicker variant="zone" refs={refPicks} onChange={setRefPicks} max={10} drop="down" />
-                <button onClick={() => setTab("continuity")} className="self-start text-12 text-w50 hover:text-white px-1">
-                  {st.refIds.length ? `+ ${st.refIds.length} locked Vault reference${st.refIds.length > 1 ? "s" : ""} (Continuity)` : "Lock characters and styles in Continuity →"}
-                </button>
+                <span className="self-start text-12 text-w50 px-1">
+                  {st.refIds.length ? `+ ${st.refIds.length} locked Vault reference${st.refIds.length > 1 ? "s" : ""}` : "Lock characters and styles under “Characters, frame locking & Vault” below"}
+                </span>
               </div>
             ) : (
               <div className="shrink-0 rounded-12 bg-w5 p-3 flex flex-col gap-3">
@@ -225,27 +252,8 @@ export default function CinemaStudio() {
                 <RefPicker refs={firstPick} onChange={setFirstPick} max={1} label="First frame" drop="down" imagesOnly />
               </div>
             </div>
-            <div className="shrink-0 rounded-12 bg-w5 p-3">
-              <p className="text-14 font-semibold">Prompt</p>
-              <textarea
-                aria-label="Prompt"
-                value={st.prompt}
-                onChange={(e) => st.set({ prompt: e.target.value })}
-                placeholder="Describe the shot you want — e.g. “Maya walks the pier at golden hour, scanning the boats”. Claude adds camera, lens and continuity details."
-                className="mt-2 w-full h-[84px] bg-transparent resize-none outline-none text-14 leading-5 placeholder:text-w50"
-              />
-              <div className="flex gap-1.5">
-                <button onClick={previewPrompt} className="h-7 px-2 rounded-8 bg-w5 text-12 font-semibold flex items-center gap-1">
-                  <At size={12} /> Compile
-                </button>
-                <button onClick={() => setS({ audio: !s.audio })} className="h-7 px-2 rounded-8 bg-w5 text-12 font-semibold flex items-center gap-1">
-                  <Speaker size={12} /> {s.audio ? "On" : "Off"}
-                </button>
-              </div>
-              {preview && <pre className="mt-2 whitespace-pre-wrap text-[11px] leading-4 text-w60 bg-black/30 rounded-8 p-2 max-h-[180px] overflow-y-auto thin-scroll">{preview}</pre>}
-            </div>
             <div className="shrink-0 rounded-12 bg-w5 px-3 py-2 relative">
-              <span className="block text-12 text-w50 font-semibold">Model</span>
+              <span className="block text-12 text-w50 font-semibold">3 · Model</span>
               <div className="flex items-center gap-1.5">
                 <Select label="Video model" value={st.modelId} onChange={(v) => st.set({ modelId: v })} options={videoModels.map((m) => ({ id: m.id, label: `${m.name}${m.tier === "draft" ? " · draft" : ""}` }))} />
                 <Bars size={14} className="text-lime shrink-0" />
@@ -273,13 +281,16 @@ export default function CinemaStudio() {
               ))}
             </div>
             <div className="shrink-0 rounded-12 bg-w5 p-3">
-              <p className="text-12 text-w50 font-semibold mb-2">Credit routing</p>
+              <p className="text-12 text-w50 font-semibold mb-2">4 · Pay with</p>
               <RouteSelector modelId={st.modelId} mode={st.routeMode} lock={st.lockPlatform} onChange={(m, l) => st.set({ routeMode: m, lockPlatform: l })} />
             </div>
           </>
         )}
-        {tab === "optics" && (
-          <>
+        <details className="shrink-0 rounded-12 border border-w10 px-3 py-2 group">
+          <summary className="cursor-pointer text-13 font-semibold list-none flex items-center gap-2">
+            <span className="transition-transform group-open:rotate-90">›</span> Camera, lens & motion (advanced)
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
             <div className="rounded-12 bg-w5 p-3 grid grid-cols-2 gap-3">
               <label className="col-span-2">
                 <span className="text-12 text-w50 font-semibold">Camera body</span>
@@ -347,10 +358,13 @@ export default function CinemaStudio() {
                 <Select label="Resolution" value={nearestRes(s.resolution, resolutionOptions(model))} onChange={(v) => setS({ resolution: v })} options={resolutionOptions(model)} />
               </div>
             </div>
-          </>
-        )}
-        {tab === "continuity" && (
-          <>
+          </div>
+        </details>
+        <details className="shrink-0 rounded-12 border border-w10 px-3 py-2 group">
+          <summary className="cursor-pointer text-13 font-semibold list-none flex items-center gap-2">
+            <span className="transition-transform group-open:rotate-90">›</span> Characters, frame locking & Vault (advanced)
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
             <div className="rounded-12 bg-w5 p-3 flex flex-col gap-2">
               <p className="text-14 font-semibold">Frame locking</p>
               <div className="grid grid-cols-2 gap-1.5">
@@ -391,8 +405,8 @@ export default function CinemaStudio() {
             <div className="rounded-12 bg-w5 p-3">
               <Vault selected={st.refIds} onToggle={(id) => st.set({ refIds: st.refIds.includes(id) ? st.refIds.filter((x) => x !== id) : [...st.refIds, id] })} />
             </div>
-          </>
-        )}
+          </div>
+        </details>
       </div>
       <div className="p-2 pt-0">
         <button disabled={busy || !hydrated} onClick={generate} className="btn-lime w-full h-[46px] rounded-12 text-16 font-medium flex items-center justify-center gap-2 disabled:opacity-60">

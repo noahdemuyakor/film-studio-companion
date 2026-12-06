@@ -114,6 +114,10 @@ export interface CastMember {
   styleTags: string[];
   locked: boolean;
   color: string;
+  portraitUrl?: string; // made in Short Drama, used as the face reference
+  voicePf?: string; // platform voice for real dialogue
+  voiceId?: string;
+  voiceLabel?: string;
 }
 
 export interface CinemaSettings {
@@ -170,6 +174,8 @@ export interface MediaInput {
 export interface DialogueLine {
   character: string;
   line: string;
+  voiceUrl?: string; // recorded on a platform
+  voiceSeconds?: number;
 }
 
 export interface ShotPlan {
@@ -179,6 +185,11 @@ export interface ShotPlan {
   movement: string;
   duration: number;
   characters: string[];
+  // the shot's own render (Short Drama keeps it on the storyboard)
+  videoUrl?: string;
+  shotId?: string;
+  status?: "idle" | "working" | "done" | "error";
+  error?: string;
 }
 
 export interface Scene {
@@ -203,6 +214,13 @@ export interface Episode {
   updatedAt: number;
   /** this project's own timeline (saved when you switch projects) */
   clips?: Clip[];
+  // Short Drama settings
+  aspect?: string;
+  style?: string;
+  genre?: string;
+  minutes?: number;
+  exportUrl?: string;
+  musicUrl?: string;
 }
 
 export type TrackId = "video" | "dialogue" | "sfx" | "music";
