@@ -16,7 +16,8 @@ export function Select({ value, onChange, options, className = "", label }: { va
       aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className={`bg-transparent text-14 font-semibold outline-none w-full appearance-none cursor-pointer ${className}`}
+      // full width unless the caller gives its own width (w-24, w-auto, flex-1…), so side-by-side menus share the row
+      className={`bg-transparent text-14 font-semibold outline-none appearance-none cursor-pointer min-w-0 ${/(^|\s)(w-|flex-1)/.test(className) ? "" : "w-full"} ${className}`}
     >
       {options.map((o) => {
         const id = typeof o === "string" ? o : o.id;
