@@ -692,7 +692,16 @@ function rpc(s, method, params) {
   return new Promise((ok, fail) => {
     s.pending.set(id, { ok, fail });
     s.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    setTimeout(() => s.pending.has(id) && (s.pending.delete(id), fail(new Error("MCP server timed out"))), 120000);
+    setTimeout(() => {
+      if (!s.pending.has(id)) return;
+      s.pending.delete(id);
+      // a server that stops answering (e.g. stuck waiting on a sign-in after its host hiccuped) is dropped,
+      // so the next request starts a fresh one instead of timing out again
+      try {
+        s.child.kill();
+      } catch {}
+      fail(new Error("MCP server timed out: it has been restarted, so try again (approve a sign-in page if one opens)"));
+    }, 120000);
   });
 }
 
