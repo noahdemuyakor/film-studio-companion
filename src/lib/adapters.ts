@@ -143,6 +143,13 @@ export function canonName(name: string, kind: ModelKind): string {
     .replace(/_/g, " ")
     .trim()
     .replace(/^(google|gemini|bytedance)\s+(?=nano banana|seedream|omni)/i, "")
+    .replace(/^google gemini omni$/i, "Omni Flash") // PixVerse's name for gemini-omni-flash
+    .replace(/^xai /i, "")
+    .replace(/^grok image 2$/i, "Grok Imagine Image 2.0")
+    .replace(/^qwen-image/i, "Qwen Image")
+    .replace(/^ideogram v(?=\d)/i, "Ideogram ")
+    .replace(/^hailuo 2 3/i, "Hailuo 2.3")
+    .replace(/^seedance 2\.0 standard$/i, "Seedance 2.0")
     .replace(/^happy ?wan/i, "HappyWan")
     .replace(/^happy ?horse/i, "HappyHorse")
     .replace(/^omni flash (\d\.\d)$/i, "Omni $1 Flash")
@@ -300,7 +307,7 @@ export async function syncCatalog(pf: Platform): Promise<number> {
     const taken = entries.some((x) => x !== raw && x.kind === raw.kind && slug(x.name) === slug(clean));
     const e = taken ? raw : { ...raw, name: clean };
     const key = slug(e.name);
-    let m = models.find((x) => x.kind === e.kind && (x.id === key || slug(x.name) === key));
+    let m = models.find((x) => x.kind === e.kind && (x.id === key || slug(x.name) === key)) || models.find((x) => x.kind === e.kind && x.id === `${key}-${e.kind}`);
     if (!m) {
       m = platformModel(models.some((x) => x.id === key) ? `${key}-${e.kind}` : key, e, pf);
       models.push(m);
@@ -331,7 +338,7 @@ export async function syncCatalog(pf: Platform): Promise<number> {
     const baseRes = e.baseRes || (e.resolutions?.length ? (pf.adapter === "pixverse" || detectAdapter(pf) === "pixverse" ? pickRes("720p", e.resolutions) : uniqRes(e.resolutions)[0]) : undefined);
     native[m.id] = { id: e.native, mode: e.mode, kind: e.kind, durations: e.durations, resolutions: e.resolutions, baseRes, resNative: e.resNative };
   });
-  st.set({ models });
+  st.set({ models: models.filter((m, i) => models.findIndex((x) => x.id === m.id) === i) });
   st.update("platforms", (v) => v.map((q) => (q.id === pf.id ? { ...q, adapter, models: prices, nativeModels: native, catalogAt: Date.now() } : q)));
   followRenames(renamed);
   return entries.length;
