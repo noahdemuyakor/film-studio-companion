@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Building, Close, Crown, Logo, Tag } from "./Icons";
 import WalletBar from "./WalletBar";
 import AutopilotRunner from "./AutopilotRunner";
+import { ClaudeButton, ClaudeDialog } from "./ClaudeSignIn";
+import { useClaude } from "@/lib/claudeAuth";
 import { useHydrated } from "./Hydrate";
 import { useStudio } from "@/lib/store";
 
@@ -40,7 +42,7 @@ const NAV: { label: string; href: string; key: string; badge?: Badge; sep?: bool
 /** Real engine status for the top bar: is Claude connected, and do Generate buttons spend real credits? */
 function useEngineStatus() {
   const hydrated = useHydrated();
-  const connected = useStudio((s) => !!(s.claudeKeyEnc || s.bridgeTokenEnc));
+  const connected = useClaude((s) => s.state === "ready" || s.state === "api");
   const live = useStudio((s) => s.liveRenders);
   return { hydrated, connected, live };
 }
@@ -65,7 +67,7 @@ function PromoBar({ slim, noLg }: { slim?: boolean; noLg?: boolean }) {
         <p className="text-14 font-semibold truncate">
           {connected
             ? "The Claude Power Engine plans every shot; you choose which platform's credits pay."
-            : "Start the local bridge and save its token in Settings to switch on the Claude Power Engine."}
+            : "Sign in with Claude to switch on the Power Engine. Until then simple offline rules stand in."}
         </p>
         <div className="ml-auto flex items-center gap-3 shrink-0">
           <NextLink href="/settings/" className="rounded-full bg-white text-dark text-12 font-semibold h-6 px-3 flex items-center">
@@ -91,6 +93,7 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
   const [menu, setMenu] = useState(false);
   return (
     <div className="relative z-40">
+      <ClaudeDialog />
       {promo !== "none" && <PromoBar slim={promo === "slim"} noLg={promo === "app-md"} />}
       {/* desktop / tablet */}
       <header className="hidden lg:flex min-h-9 py-1 items-start gap-2 text-soft bg-ink">
@@ -119,6 +122,7 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
           </ul>
         </nav>
         <div className="flex items-center gap-3 shrink-0 mr-4 mt-0.5">
+          <ClaudeButton />
           <AutopilotRunner />
           <WalletBar />
           <NextLink href="/settings/" className="hidden lg:flex items-center gap-1 h-6 text-14 font-medium text-w30 hover:text-white">
@@ -163,7 +167,8 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
           <div className="p-4 flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2">
               <WalletBar />
-              <AutopilotRunner />
+              <ClaudeButton />
+          <AutopilotRunner />
               <NextLink href="/settings/#platforms" onClick={() => setMenu(false)} className="h-8 px-3 rounded-8 text-13 font-semibold text-lime bg-[#8db60026] flex items-center">Platforms</NextLink>
             </div>
             {GROUPS.map((g) => (

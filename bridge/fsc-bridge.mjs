@@ -111,6 +111,49 @@ const CLAUDE_BIN =
 const CLAUDE_CWD = join(OUT, "claude-engine");
 mkdirSync(CLAUDE_CWD, { recursive: true });
 
+/* Claude sign-in: status and login are Claude Code's own commands, with fixed arguments. Login opens in its own window
+   and in the browser, so passwords and codes go to Claude only; the bridge and the page never see them. */
+let authCache = { at: 0, value: null };
+let loginOpenedAt = 0;
+function claudeStatus(fresh) {
+  if (!fresh && authCache.value && Date.now() - authCache.at < 15000) return Promise.resolve(authCache.value);
+  return new Promise((ok) => {
+    const child = spawn(CLAUDE_BIN, ["auth", "status"], { cwd: CLAUDE_CWD, shell: false, env: process.env, windowsHide: true });
+    let out = "";
+    const timer = setTimeout(() => child.kill(), 20000);
+    const done = (value) => {
+      clearTimeout(timer);
+      authCache = { at: Date.now(), value };
+      ok(value);
+    };
+    child.stdout.on("data", (d) => (out += d));
+    child.on("error", () => done({ installed: false, loggedIn: false }));
+    child.on("close", () => {
+      try {
+        const j = JSON.parse(out);
+        done({ installed: true, loggedIn: !!j.loggedIn, plan: j.subscriptionType || "", expiresAt: j.loginExpiresAt || null });
+      } catch {
+        done({ installed: true, loggedIn: false, error: "Claude Code didn't report its sign-in state" });
+      }
+    });
+  });
+}
+function claudeLogin(res) {
+  if (Date.now() - loginOpenedAt < 15000) return send(res, 200, { opened: true, already: true });
+  const args = ["auth", "login", "--claudeai"];
+  const win = process.platform === "win32";
+  const child = win
+    ? spawn("cmd.exe", ["/d", "/c", "start", "Claude sign-in", CLAUDE_BIN, ...args], { cwd: CLAUDE_CWD, shell: false, env: process.env })
+    : spawn(CLAUDE_BIN, args, { cwd: CLAUDE_CWD, shell: false, env: process.env, detached: true, stdio: "ignore" });
+  child.on("error", (e) => !res.headersSent && send(res, 500, { error: `Couldn't open Claude's sign-in: ${e.message}` }));
+  child.on("spawn", () => {
+    loginOpenedAt = Date.now();
+    authCache = { at: 0, value: null };
+    if (!win) child.unref();
+    if (!res.headersSent) send(res, 200, { opened: true });
+  });
+}
+
 function runClaude(res, body) {
   const { system = "", user = "", model = "" } = body;
   if (typeof system !== "string" || typeof user !== "string") return send(res, 400, { error: "system and user must be strings" });
@@ -717,6 +760,8 @@ http
       if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, version: VERSION, allowed: [...allowed], outputDir: OUT, claude: CLAUDE_BIN, pixmax: !!PIXMAX });
       if (req.method === "POST" && req.url === "/cli/run") return runCli(req, res, await readBody(req));
       if (req.method === "POST" && req.url === "/claude") return runClaude(res, await readBody(req));
+      if (req.method === "POST" && req.url === "/claude/status") return send(res, 200, await claudeStatus(!!(await readBody(req)).fresh));
+      if (req.method === "POST" && req.url === "/claude/login") return claudeLogin(res);
       if (req.method === "POST" && req.url === "/media/import") return importMedia(res, await readBody(req));
       if (req.method === "POST" && req.url === "/pixmax") return runPixmax(res, await readBody(req));
       if (req.method === "POST" && ["/media/save", "/media/bytes", "/media/put", "/media/keep"].includes(req.url)) return await refRoute(res, req.url, await readBody(req));

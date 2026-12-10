@@ -8,7 +8,7 @@ import { readScriptFile, SCRIPT_ACCEPT } from "@/lib/scriptImport";
 import { bridgeHeaders } from "@/lib/bridge";
 import { produceShot } from "@/lib/router";
 import { audioPlatforms, audioSeconds, listVoices, makeMusic, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
-import { GENRES_DRAMA, writeDramaScript } from "@/lib/drama";
+import { describeCast, GENRES_DRAMA, writeDramaScript } from "@/lib/drama";
 import { STYLES } from "@/lib/topic";
 import type { CastMember, Clip, Episode, Scene, ShotPlan, Shot } from "@/lib/types";
 import { uid } from "@/lib/util";
@@ -197,9 +197,34 @@ export default function DramaStudio() {
       st.update("vault", (v) => [{ id: refId, kind: "character", name: `${c.name} face`, description: c.face, tags: ["face"], dataUrl: r.resultUrl, createdAt: Date.now() }, ...v.filter((x) => x.id !== refId)]);
       patchCast(c.id, { portraitUrl: r.resultUrl, faceRefId: refId, locked: true });
       setMsg(`${c.name}'s portrait is locked in: every shot uses it as the face reference.`);
-    } else setMsg(r.error || "Preview mode: switch Live on to make real portraits.");
+    } else setMsg(r.error ? `${c.name}: ${r.error}` : "Preview mode: switch Live on to make real portraits.");
+    setBusy("");
+    return !!r.resultUrl && !r.simulated;
+  };
+  const noPortrait = inEpisode.filter((c) => !c.portraitUrl);
+  /** one at a time, and stop at the first failure so nothing is spent on a setup that doesn't work */
+  const makeAllPortraits = async () => {
+    stop.current = false;
+    let n = 0;
+    for (const c of noPortrait) {
+      if (stop.current || !(await makePortrait(c))) return;
+      n++;
+    }
+    setMsg(`${n} portrait${n === 1 ? "" : "s"} made and locked in. Click one to see it full size.`);
+  };
+  const describeAll = async () => {
+    const blank = inEpisode.filter((c) => !c.face.trim());
+    if (!ep || !blank.length) return;
+    setBusy("Claude is working out how everyone looks…");
+    const got = await describeCast(ep.script, blank);
+    blank.forEach((c) => {
+      const d = got.find((x) => x.name?.toLowerCase() === c.name.toLowerCase());
+      if (d) patchCast(c.id, { face: d.look || "", role: c.role === "Character" && d.role ? d.role : c.role, wardrobe: c.wardrobe.map((w) => (w.id === c.activeWardrobe && !w.description ? { ...w, description: d.outfit || "" } : w)) });
+    });
+    setMsg(got.length ? "Looks filled in from the script. Change anything you like, then make the portraits." : "Claude couldn't be reached: use the Claude button at the top to sign in, or type the looks yourself.");
     setBusy("");
   };
+  const [zoom, setZoom] = useState<CastMember | null>(null);
 
   const shootOne = async (sc: Scene, sp: ShotPlan, prev?: Shot) => {
     setShot(sc.id, sp.id, { status: "working", error: undefined });
@@ -451,16 +476,40 @@ export default function DramaStudio() {
                 <Select label="Add an existing character" value="" onChange={(v) => v && addCharacter(v)} options={[{ id: "", label: `+ From your cast (${others.length})…` }, ...others.map((c) => ({ id: c.id, label: c.name }))]} className="text-13 w-56 h-9 rounded-10 bg-w5 px-2" />
               )}
             </div>
+            <div className="rounded-16 bg-[#1b2024] border border-w10 p-3 flex flex-wrap items-center gap-3 text-12">
+              <label className="flex items-center gap-2">
+                <span className="text-w60">Portrait model</span>
+                <Select label="Cast portrait model" value={st.imageModelId} onChange={(v) => st.set({ imageModelId: v })} options={imageModels.map((m) => ({ id: m.id, label: m.name }))} className="text-12 w-44" />
+              </label>
+              <div className="min-w-[220px]"><PayWith modelId={st.imageModelId} /></div>
+              <div className="ml-auto flex flex-wrap gap-2">
+                {inEpisode.some((c) => !c.face.trim()) && (
+                  <button disabled={!!busy} onClick={describeAll} className="h-9 px-4 rounded-10 bg-w10 font-semibold disabled:opacity-50">1 · Let Claude describe them (free)</button>
+                )}
+                <button disabled={!!busy || !noPortrait.length || !st.liveRenders} onClick={makeAllPortraits} className="h-9 px-4 rounded-10 bg-white text-dark font-bold disabled:opacity-40">
+                  {!noPortrait.length ? "All portraits made ✓" : st.liveRenders ? `2 · Make ${noPortrait.length} portrait${noPortrait.length > 1 ? "s" : ""} · ~${noPortrait.length * portraitPrice} cr` : "Switch Live on to make portraits"}
+                </button>
+              </div>
+            </div>
+            {zoom?.portraitUrl && (
+              <div role="dialog" aria-label={`${zoom.name} portrait`} onClick={() => setZoom(null)} className="fixed inset-0 z-50 bg-black/85 grid place-items-center p-4 cursor-zoom-out">
+                <figure className="flex flex-col items-center gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={zoom.portraitUrl} alt={zoom.name} className="max-h-[84vh] max-w-full rounded-16" />
+                  <figcaption className="text-14 font-semibold">{zoom.name} · {zoom.role}</figcaption>
+                </figure>
+              </div>
+            )}
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
               {inEpisode.map((c) => {
                 const vlist = voices[c.voicePf || aPfs[0]?.id || ""] || [];
                 return (
                   <div key={c.id} className={card}>
                     <div className="flex gap-3">
-                      <div className="w-20 aspect-[3/4] rounded-10 overflow-hidden bg-black/30 shrink-0 grid place-items-center" style={{ outline: `2px solid ${c.color}` }}>
+                      <button type="button" disabled={!c.portraitUrl} onClick={() => setZoom(c)} aria-label={c.portraitUrl ? `See ${c.name} full size` : `${c.name} has no portrait yet`} className="w-36 aspect-[3/4] rounded-10 overflow-hidden bg-black/30 shrink-0 grid place-items-center enabled:cursor-zoom-in" style={{ outline: `2px solid ${c.color}` }}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         {c.portraitUrl ? <img src={c.portraitUrl} alt={c.name} className="w-full h-full object-cover" /> : <span className="text-24 font-bold" style={{ color: c.color }}>{c.name[0]}</span>}
-                      </div>
+                      </button>
                       <div className="flex-1 min-w-0 flex flex-col gap-1.5">
                         <input aria-label="Name" value={c.name} onChange={(e) => rename(c, e.target.value)} className="bg-transparent outline-none text-16 font-bold" />
                         <input aria-label="Role" value={c.role} onChange={(e) => patchCast(c.id, { role: e.target.value })} placeholder="Role, e.g. the heroine" className="h-7 rounded-6 bg-black/20 px-2 text-12 outline-none" />

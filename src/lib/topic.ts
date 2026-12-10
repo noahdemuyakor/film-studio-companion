@@ -4,7 +4,7 @@
  * plus a publish kit (title, description, tags, thumbnail), topic ideas, and a prompt builder for other AI tools.
  * Claude writes the plan; without Claude a simple local plan keeps the studio usable.
  */
-import { callClaude } from "./engine";
+import { askClaude } from "./engine";
 import { uid } from "./util";
 
 export type TopicFormat = "long" | "short" | "podcast" | "single";
@@ -155,7 +155,7 @@ export async function planTopic(p: TopicProject): Promise<{ plan: TopicPlan; mod
     .filter(Boolean)
     .join("\n");
   const user = p.ownScript?.trim() ? `Topic: ${p.topic}\nUse this script word for word, split into the scenes:\n${p.ownScript}` : `Topic: ${p.topic}`;
-  const got = json<Omit<TopicPlan, "scenes"> & { scenes: { narration: string; speaker?: number; visual: string }[] }>(await callClaude(system, user, Math.min(16000, 1200 + n * 260)));
+  const got = json<Omit<TopicPlan, "scenes"> & { scenes: { narration: string; speaker?: number; visual: string }[] }>(await askClaude("Topic script", system, user, Math.min(16000, 1200 + n * 260)));
   if (got?.scenes?.length) {
     const per = seconds / got.scenes.length;
     return {
@@ -197,7 +197,7 @@ export function planLocal(p: TopicProject): TopicPlan {
 export async function rewriteScene(p: TopicProject, scene: TopicScene, ask: string): Promise<Pick<TopicScene, "narration" | "visual"> | null> {
   const style = STYLES.find((s) => s.id === p.style) || STYLES[0];
   const r = json<{ narration: string; visual: string }>(
-    await callClaude(
+    await askClaude("Scene rewrite", 
       `You edit one scene of a faceless video about "${p.topic}". Keep it about the same length and in ${p.language}. The visual is an image prompt in this look: ${style.prompt}. Reply JSON only: {"narration": string, "visual": string}`,
       `Scene narration: ${scene.narration}\nScene visual: ${scene.visual}\nChange requested: ${ask || "make it more vivid and engaging"}`,
       800,
@@ -215,7 +215,7 @@ export interface TopicIdea {
 /** Topic ideas for a niche, written by Claude (suggestions, not live channel statistics). */
 export async function topicIdeas(niche: string, format: TopicFormat): Promise<TopicIdea[]> {
   const r = json<{ ideas: TopicIdea[] }>(
-    await callClaude(
+    await askClaude("Topic ideas", 
       'You suggest video topics for a faceless channel. Favour evergreen curiosity, clear payoffs and strong first lines. Do not claim view counts or statistics. Reply JSON only: {"ideas": [{"title": string, "angle": string, "hook": string, "format": "long"|"short"|"podcast"|"single"}]} with 10 ideas.',
       `Niche: ${niche || "anything interesting"}\nPreferred format: ${format}`,
       1800,
@@ -242,7 +242,7 @@ export const PROMPT_TOOLS: { id: string; name: string; hint: string; tasks: stri
 export async function buildPrompt(toolId: string, task: string, brief: string, extras: string): Promise<{ prompt: string; notes: string; mode: "live" | "local" }> {
   const tool = PROMPT_TOOLS.find((t) => t.id === toolId) || PROMPT_TOOLS[0];
   const r = json<{ prompt: string; notes: string }>(
-    await callClaude(
+    await askClaude("Prompt Builder", 
       `You are an expert prompt writer for ${tool.name}. Write one ready-to-paste prompt for the task "${task}" that gets a great result first time: concrete subject, setting, composition, lighting, camera and motion where relevant, style, and what to avoid. Use the structure and wording that tool responds to best. If the task needs several parts (a shot list, character panels, lyrics), include them all in order. Reply JSON only: {"prompt": string, "notes": string (one or two tips on settings for this tool)}`,
       `Idea: ${brief}\n${extras ? `Details: ${extras}` : ""}`,
       2500,

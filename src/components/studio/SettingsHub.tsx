@@ -1,4 +1,5 @@
 "use client";
+import ClaudeSignIn from "../ClaudeSignIn";
 import { useState } from "react";
 import { useStudio } from "@/lib/store";
 import { CLAUDE_MODELS, testClaude } from "@/lib/engine";
@@ -21,15 +22,15 @@ function EngineCard() {
       <div className="flex items-center gap-2">
         <Brain size={18} />
         <h2 className="text-20 font-semibold">Claude Power Engine</h2>
-        <Badge tone={st.claudeKeyEnc || st.bridgeTokenEnc ? "lime" : "gray"}>
-          {st.claudeKeyEnc ? "live · API key" : st.bridgeTokenEnc ? "live · Claude Code sign-in" : "local engine"}
-        </Badge>
       </div>
       <p className="mt-2 text-14 text-w60 max-w-[760px]">
         Claude runs the Showrunner breakdowns, the Optical Prompt Compiler, the Continuity Guardian, the adapter generator and the credit router. It runs on
         your Claude sign-in through Claude Code on this computer: start the <a href="#bridge" className="text-lime">local bridge</a> and save its token below, no
         API key needed. An API key, if you save one here, is used instead (encrypted on this device, sent only to Anthropic). With neither, a local rule-based engine stands in.
       </p>
+      <div className="mt-4 max-w-[760px]">
+        <ClaudeSignIn />
+      </div>
       <div className="mt-4 grid grid-cols-1 md:grid-cols-[1fr_280px_auto_auto] gap-2 items-end">
         <label className="text-12">
           <span className="text-w50 font-semibold">Anthropic API key (optional) — {maskSecret(st.claudeKeyEnc)}</span>

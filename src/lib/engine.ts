@@ -10,6 +10,7 @@
  */
 import { useStudio } from "./store";
 import { decryptSecret } from "./secure";
+import { refreshClaude } from "./claudeAuth";
 import type { CastMember, CinemaSettings, Episode, ModelDef, PromptStyle, Scene, Shot, VaultRef } from "./types";
 import { tempoLabel } from "./presets";
 import { uid } from "./util";
@@ -79,6 +80,22 @@ export async function callClaude(system: string, user: string, maxTokens = 2000)
   return text;
 }
 
+/** callClaude for tools with their own fallback: a failed call (signed out, limit reached, bridge off) is logged and gives null. */
+export async function askClaude(task: string, system: string, user: string, maxTokens = 2000): Promise<string | null> {
+  const t0 = performance.now();
+  const log = useStudio.getState().log;
+  try {
+    const text = await callClaude(system, user, maxTokens);
+    if (text !== null) log({ task, mode: "live", model: useStudio.getState().claudeModel, ms: Math.round(performance.now() - t0), ok: true });
+    return text;
+  } catch (e) {
+    const note = e instanceof Error ? e.message : String(e);
+    log({ task, mode: "local", model: "local engine", ms: Math.round(performance.now() - t0), ok: false, note: `Claude call failed: ${note}` });
+    void refreshClaude(true);
+    return null;
+  }
+}
+
 function extractJson<T>(text: string): T {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   const raw = fenced ? fenced[1] : text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
@@ -96,6 +113,7 @@ async function run<T>(task: string, live: () => Promise<T | null>, local: () => 
     }
   } catch (e) {
     const note = e instanceof Error ? e.message : String(e);
+    void refreshClaude(true);
     const value = local();
     st.log({ task, mode: "local", model: "local engine", ms: Math.round(performance.now() - t0), ok: false, note: `Claude call failed, used local engine: ${note}` });
     return { value, mode: "local", note };

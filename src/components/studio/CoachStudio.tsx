@@ -2,7 +2,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useStudio } from "@/lib/store";
-import { callClaude, claudeSource } from "@/lib/engine";
+import { askClaude } from "@/lib/engine";
+import ClaudeSignIn from "../ClaudeSignIn";
 import { newTopicProject } from "@/lib/topic";
 import { uid } from "@/lib/util";
 import { useHydrated } from "../Hydrate";
@@ -42,8 +43,8 @@ export default function CoachStudio() {
     setText("");
     setBusy(true);
     const history = next.slice(-12).map((m) => `${m.role === "user" ? "Me" : "Coach"}: ${m.text}`).join("\n\n");
-    const reply = await callClaude(SYSTEM, `${history}\n\nCoach:`, 2200);
-    st.set({ coachChat: [...next, { role: "assistant", text: reply?.trim() || "I couldn't reach Claude. Start the local bridge (start-bridge.ps1) and try again.", at: Date.now() }] });
+    const reply = await askClaude("AI Coach", SYSTEM, `${history}\n\nCoach:`, 2200);
+    st.set({ coachChat: [...next, { role: "assistant", text: reply?.trim() || "I couldn't reach Claude. Click the Claude button at the top of the page to see why and sign in, then ask again.", at: Date.now() }] });
     setBusy(false);
   };
 
@@ -78,7 +79,7 @@ export default function CoachStudio() {
                 </button>
               ))}
             </div>
-            {claudeSource() === "none" && <p className="text-12 text-[#ff5c9a]">Claude isn't connected. Start the local bridge and save its token in Settings.</p>}
+            <ClaudeSignIn onlyWhenNeeded />
           </div>
         ) : (
           chat.map((m, i) => {
