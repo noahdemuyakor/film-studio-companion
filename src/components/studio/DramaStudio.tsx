@@ -203,7 +203,12 @@ export default function DramaStudio() {
     setBusy("");
     return !!r.resultUrl && !r.simulated;
   };
-  const noPortrait = inEpisode.filter((c) => !c.portraitUrl);
+  const noPortrait = inEpisode.filter((c) => !c.portraitUrl && c.face.trim());
+  const undescribed = inEpisode.filter((c) => !c.portraitUrl && !c.face.trim());
+  /** the chosen payer can't run the portrait model: say who can, never switch for them */
+  const payer = st.routeMode === "lock" ? st.platforms.find((p) => p.id === st.lockPlatform) : undefined;
+  const payerCant = !!payer && (!payer.enabled || payer.models[st.imageModelId] === undefined);
+  const canRun = st.platforms.filter((p) => p.enabled && p.models[st.imageModelId] !== undefined).map((p) => p.name);
   /** one at a time, and stop at the first failure so nothing is spent on a setup that doesn't work */
   const makeAllPortraits = async () => {
     stop.current = false;
@@ -484,15 +489,20 @@ export default function DramaStudio() {
                 <span className="text-w60">Portrait model</span>
                 <Select label="Cast portrait model" value={st.imageModelId} onChange={(v) => st.set({ imageModelId: v })} options={imageModels.map((m) => ({ id: m.id, label: m.name }))} className="text-12 w-44" />
               </label>
-              <div className="min-w-[220px]"><PayWith modelId={st.imageModelId} /></div>
+              <div className="flex flex-wrap items-center gap-2"><PayWith modelId={st.imageModelId} /></div>
               <div className="ml-auto flex flex-wrap gap-2">
                 {!!ep?.script.trim() && inEpisode.some((c) => !c.face.trim()) && (
                   <button disabled={!!busy} onClick={describeAll} className="h-9 px-4 rounded-10 bg-w10 font-semibold disabled:opacity-50">Let Claude describe them (free)</button>
                 )}
-                <button disabled={!!busy || !noPortrait.length || !st.liveRenders} onClick={makeAllPortraits} className="h-9 px-4 rounded-10 bg-white text-dark font-bold disabled:opacity-40">
-                  {!noPortrait.length ? "All portraits made ✓" : st.liveRenders ? `Make ${noPortrait.length} portrait${noPortrait.length > 1 ? "s" : ""} · ~${noPortrait.length * portraitPrice} cr` : "Switch Live on to make portraits"}
+                <button disabled={!!busy || !noPortrait.length || !st.liveRenders || payerCant} onClick={makeAllPortraits} className="h-9 px-4 rounded-10 bg-white text-dark font-bold disabled:opacity-40">
+                  {!noPortrait.length ? (undescribed.length ? "Describe your characters first" : "All portraits made ✓") : st.liveRenders ? `Make ${noPortrait.length} portrait${noPortrait.length > 1 ? "s" : ""} · ~${noPortrait.length * portraitPrice} cr` : "Switch Live on to make portraits"}
                 </button>
               </div>
+              {payerCant && (
+                <p className="w-full text-[#ff5c9a]">
+                  {payer!.name} can&apos;t make portraits with this model. Pick another portrait model{canRun.length ? `, or pay with ${canRun.join(" or ")}` : ""}.
+                </p>
+              )}
             </div>
             {zoom?.portraitUrl && (
               <div role="dialog" aria-label={`${zoom.name} portrait`} onClick={() => setZoom(null)} className="fixed inset-0 z-50 bg-black/85 grid place-items-center p-4 cursor-zoom-out">
@@ -524,7 +534,7 @@ export default function DramaStudio() {
                     </div>
                     <textarea aria-label="Look" value={c.face} onChange={(e) => patchCast(c.id, { face: e.target.value })} placeholder="Looks: age, skin tone, hair, features, e.g. late 20s, dark skin, short natural hair, warm brown eyes" className="h-16 rounded-8 bg-black/20 p-2 text-12 outline-none resize-y" />
                     <input aria-label="Outfit" value={c.wardrobe.find((w) => w.id === c.activeWardrobe)?.description || ""} onChange={(e) => patchCast(c.id, { wardrobe: c.wardrobe.map((w) => (w.id === c.activeWardrobe ? { ...w, description: e.target.value } : w)) })} placeholder="Outfit, e.g. kente-print blouse, gold hoops" className="h-8 rounded-8 bg-black/20 px-2 text-12 outline-none" />
-                    <button disabled={!!busy} onClick={() => makePortrait(c)} className="h-8 rounded-8 bg-w10 text-12 font-semibold disabled:opacity-50">
+                    <button disabled={!!busy || payerCant || !c.face.trim()} title={!c.face.trim() ? "Describe how they look first" : undefined} onClick={() => makePortrait(c)} className="h-8 rounded-8 bg-w10 text-12 font-semibold disabled:opacity-50">
                       {c.portraitUrl ? "New portrait" : "Make portrait"} · {st.liveRenders ? `${portraitPrice} cr` : "Live off"}
                     </button>
                     {aPfs.length ? (
