@@ -4,7 +4,8 @@ import { useStudio, VAULT_LIMIT, modelById } from "@/lib/store";
 import { routeLocal } from "@/lib/bridge";
 import { quoteOn } from "@/lib/adapters";
 import { estimateCost } from "@/lib/router";
-import type { ModelDef, RefKind, RouteMode, Shot } from "@/lib/types";
+import type { ModelDef, Platform, RefKind, RouteMode, Shot } from "@/lib/types";
+import { accountLabel } from "@/lib/accounts";
 import { artGradient, fileToDataUrl, uid } from "@/lib/util";
 import { Badge, Select } from "../ui";
 import { Copy, Film, Link, Plus, Rerun, Trash } from "../Icons";
@@ -125,9 +126,9 @@ export function LiveToggle() {
 }
 
 /** Short label for one platform in a "Pay with" list: name, balance and anything that stops it being used. */
-function payLabel(p: { name: string; balance: number; enabled: boolean; status: string }, modelOk: boolean | null) {
+function payLabel(p: Platform, modelOk: boolean | null) {
   const note = !p.enabled ? " · switched off" : modelOk === false ? " · doesn't have this model" : p.status !== "connected" ? " · not connected (preview only)" : "";
-  return `${p.name} · ${p.balance.toLocaleString()} cr${note}`;
+  return `${p.name}${accountLabel(p) ? ` (${accountLabel(p)})` : ""} · ${p.balance.toLocaleString()} cr${note}`;
 }
 
 /**

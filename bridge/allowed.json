@@ -10,6 +10,7 @@
   ],
   "outputDir": "./bridge-output",
   "mediaRoots": [
-    "~/flow-mcp-out"
+    "~/flow-mcp-out",
+    "~/vids-mcp-out"
   ]
 }

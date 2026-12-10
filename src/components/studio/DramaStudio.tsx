@@ -4,12 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Edge, Node } from "@xyflow/react";
 import { modelById, useStudio, usableModels } from "@/lib/store";
 import { breakdownScript, claudeFailure } from "@/lib/engine";
-import { readScriptFile, SCRIPT_ACCEPT } from "@/lib/scriptImport";
 import { bridgeHeaders, routeLocal } from "@/lib/bridge";
 import { produceShot } from "@/lib/router";
-import { audioPlatforms, audioSeconds, listVoices, makeMusic, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
-import { describeCast, GENRES_DRAMA, writeDramaScript } from "@/lib/drama";
-import { STYLES } from "@/lib/topic";
+import { ACCENT_OPTIONS, audioPlatforms, audioSeconds, hasAccents, listVoices, makeMusic, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
+import { describeCast, DRAMA_STYLES as STYLES } from "@/lib/drama";
+import { scriptCharacters } from "@/lib/dramaCheck";
+import DramaStory, { writeSeasonEpisode } from "./DramaStory";
 import type { CastMember, Clip, Episode, Scene, ShotPlan, Shot } from "@/lib/types";
 import { uid } from "@/lib/util";
 import { Select } from "../ui";
@@ -53,30 +53,6 @@ export default function DramaStudio() {
   }, [hydrated, ep?.id]);
 
   /* ---------------- step 1: story ---------------- */
-  const [idea, setIdea] = useState("");
-  const [setting, setSetting] = useState("");
-  const file = useRef<HTMLInputElement>(null);
-  const write = async () => {
-    const e = ep || newProject();
-    setBusy("Claude is writing your episode…");
-    const r = await writeDramaScript({ idea, genre: e.genre || "Romance", minutes: e.minutes || 1, setting }).catch((e: Error) => (setMsg(e.message), null));
-    if (!r) return setBusy("");
-    useStudio.getState().update("episodes", (v) => v.map((x) => (x.id === e.id ? { ...x, script: r.script, title: r.title, scenes: [], updatedAt: Date.now() } : x)));
-    setMsg("Episode written. Read it, change anything, then break it into scenes.");
-    setBusy("");
-  };
-  const upload = async (f: File) => {
-    const e = ep || newProject();
-    setBusy(`Reading ${f.name}…`);
-    try {
-      const text = await readScriptFile(f);
-      useStudio.getState().update("episodes", (v) => v.map((x) => (x.id === e.id ? { ...x, script: text, scenes: [], title: f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ") } : x)));
-      setMsg(`Loaded ${f.name} (${text.split(/\s+/).length.toLocaleString()} words).`);
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : String(err));
-    }
-    setBusy("");
-  };
   const breakdown = async () => {
     if (!ep?.script.trim()) return setMsg("Write or paste the script first.");
     setBusy("Claude is splitting the script into scenes, dialogue and shots…");
@@ -86,11 +62,19 @@ export default function DramaStudio() {
     // everyone who appears joins the cast, so there is nothing to set up by hand
     const names = [...new Set(r.value.scenes.flatMap((sc) => [...sc.dialogue.map((d) => d.character), ...sc.shots.flatMap((s) => s.characters)]).map((n) => n.trim()).filter(Boolean))];
     const known = new Set(useStudio.getState().cast.map((c) => c.name.toLowerCase()));
+    // the script's CHARACTERS list already says who they are and how they look
+    const listed = scriptCharacters(ep.script);
+    const words = (n: string) => n.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((x) => x && !/^(mr|mrs|ms|dr|the)$/.test(x));
+    const who = (n: string) => listed.find((x) => x.name.toLowerCase() === n.toLowerCase()) || listed.find((x) => words(n).length > 0 && words(n).every((w) => words(x.name).includes(w)));
+    const look = (n: string) => {
+      const x = who(n);
+      return x ? { role: x.role || "Character", face: [x.age && `${x.age} years old.`, x.look].filter(Boolean).join(" ") } : { role: "Character", face: "" };
+    };
     const added: CastMember[] = names
       .filter((n) => !known.has(n.toLowerCase()))
       .map((n, i) => {
         const w = { id: uid("w"), name: "Default", description: "" };
-        return { id: uid("cast"), name: n.charAt(0) + n.slice(1).toLowerCase(), role: "Character", face: "", wardrobe: [w], activeWardrobe: w.id, voice: { name: "Neutral", style: "natural", pitch: 1 }, styleTags: [], locked: false, color: PALETTE[i % PALETTE.length] };
+        return { id: uid("cast"), name: n === n.toUpperCase() ? n.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (x) => x.toUpperCase()) : n, ...look(n), wardrobe: [w], activeWardrobe: w.id, voice: { name: "Neutral", style: "natural", pitch: 1 }, styleTags: [], locked: false, color: PALETTE[i % PALETTE.length] };
       });
     if (added.length) st.update("cast", (v) => [...v, ...added]);
     setMsg(`${r.value.scenes.length} scenes and ${r.value.scenes.reduce((a, s) => a + s.shots.length, 0)} shots ready.`);
@@ -143,9 +127,20 @@ export default function DramaStudio() {
   const aPfs = audioPlatforms(st.platforms);
   const [voices, setVoices] = useState<Record<string, Voice[]>>({});
   useEffect(() => {
-    aPfs.forEach((p) => !voices[p.id] && listVoices(p).then((v) => setVoices((m) => ({ ...m, [p.id]: v }))).catch(() => {}));
+    const wanted = new Set(aPfs.flatMap((p) => ["", ...st.cast.map((c) => c.accent || "")].map((a) => `${p.id}|${hasAccents(p) ? a : ""}`)));
+    wanted.forEach((k) => {
+      const [id, accent] = k.split("|");
+      if (!voices[k]) listVoices(aPfs.find((p) => p.id === id)!, { accent }).then((v) => setVoices((m) => ({ ...m, [k]: v }))).catch((e) => accent && setMsg(`Couldn't load ${accent} voices: ${e instanceof Error ? e.message : e}`));
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aPfs.map((p) => p.id).join()]);
+  }, [aPfs.map((p) => `${p.id}${p.account || ""}`).join(), st.cast.map((c) => c.accent || "").join()]);
+  /** an accent needs a platform that labels them: move the character there if their voice is elsewhere */
+  const setAccent = (c: CastMember, accent: string) => {
+    const now = aPfs.find((p) => p.id === (c.voicePf || aPfs[0]?.id));
+    const to = accent && !hasAccents(now) ? aPfs.find(hasAccents) : now;
+    patchCast(c.id, { accent, voicePf: to?.id, voiceId: "", voiceLabel: "" });
+    if (accent && !hasAccents(to)) setMsg("Connect Flick to choose voices by accent: PixVerse doesn't say which accent its voices have. The shots still ask for it.");
+  };
   const player = useRef<HTMLAudioElement | null>(null);
   const play = (url?: string) => {
     player.current?.pause();
@@ -183,6 +178,13 @@ export default function DramaStudio() {
   const [making, setMaking] = useState("");
   const [castErr, setCastErr] = useState<Record<string, string>>({});
   /** Claude fills in whoever has no look yet. Returns them all with looks; the ones it couldn't do are left out. */
+  const outfitOf = (c: CastMember) => c.wardrobe.find((w) => w.id === c.activeWardrobe)?.description || "";
+  /** sets the current outfit, making one for characters that never had any */
+  const wear = (c: CastMember, description: string): Pick<CastMember, "wardrobe" | "activeWardrobe"> => {
+    if (c.wardrobe.some((w) => w.id === c.activeWardrobe)) return { activeWardrobe: c.activeWardrobe, wardrobe: c.wardrobe.map((w) => (w.id === c.activeWardrobe ? { ...w, description } : w)) };
+    const w = { id: uid("w"), name: "Default", description };
+    return { activeWardrobe: w.id, wardrobe: [...c.wardrobe, w] };
+  };
   const withLooks = async (list: CastMember[]): Promise<CastMember[]> => {
     const blank = list.filter((c) => !c.face.trim());
     if (!blank.length) return list;
@@ -192,7 +194,7 @@ export default function DramaStudio() {
       if (c.face.trim()) return [c];
       const d = got.find((x) => x.name?.trim().toLowerCase() === c.name.trim().toLowerCase()) || (blank.length === 1 ? got[0] : undefined);
       if (!d?.look) return [];
-      const p = { face: d.look, role: (!c.role || c.role === "Character") && d.role ? d.role : c.role, wardrobe: c.wardrobe.map((w) => (w.id === c.activeWardrobe && !w.description ? { ...w, description: d.outfit || "" } : w)) };
+      const p = { face: d.look, role: (!c.role || c.role === "Character") && d.role ? d.role : c.role, ...(outfitOf(c) ? {} : wear(c, d.outfit || "")) };
       patchCast(c.id, p);
       return [{ ...c, ...p }];
     });
@@ -213,7 +215,7 @@ export default function DramaStudio() {
     setBusy(`Making ${c.name}'s portrait…`);
     const r = await produceShot({
       title: `${c.name} portrait`,
-      prompt: `Character portrait of ${c.name}, ${c.role}. ${c.face || "distinctive, expressive face"}. Wearing ${c.wardrobe.find((w) => w.id === c.activeWardrobe)?.description || "everyday clothes"}. Front-facing head-and-shoulders, neutral background, soft even light, sharp detail. ${style.prompt}`,
+      prompt: `Character portrait of ${c.name}, ${c.role}. ${c.face || "distinctive, expressive face"}. ${outfitOf(c) ? `Wearing ${outfitOf(c)}. ` : ""}${ep?.season?.world ? `From: ${ep.season.world}. ` : ""}Front-facing head-and-shoulders, neutral background, soft even light, sharp detail. ${style.prompt}`,
       model: imgModel,
       settings: { ...st.settings, aspect: "3:4", resolution: "1K", duration: 0 },
       cast: [],
@@ -264,7 +266,7 @@ export default function DramaStudio() {
     const cast = st.cast.filter((c) => sp.characters.map((x) => x.toLowerCase()).includes(c.name.toLowerCase()));
     const r = await produceShot({
       title: `${sc.title.split(":")[0]} · ${sp.shotType}`,
-      prompt: `${sp.description}. ${sp.shotType}, ${sp.movement} camera. ${sc.location}. Mood: ${sc.emotion}. ${style.prompt}. Vertical micro-drama, expressive acting.`,
+      prompt: `${sp.description}. ${sp.shotType}, ${sp.movement} camera. ${sc.location}. Mood: ${sc.emotion}. ${style.prompt}. Vertical micro-drama, expressive acting.${cast.filter((c) => c.accent).map((c) => ` ${c.name} speaks with a natural ${c.accent} accent.`).join("")}`,
       model,
       settings: { ...st.settings, aspect, duration: sp.duration },
       cast,
@@ -397,12 +399,25 @@ export default function DramaStudio() {
   };
   const nextEpisode = async () => {
     if (!ep) return;
-    setBusy("Claude is writing the next episode…");
-    const r = await writeDramaScript({ idea: ep.logline, genre: ep.genre || "Romance", minutes: ep.minutes || 1, previous: { title: ep.title, logline: ep.logline, script: ep.script } }).catch((e: Error) => (setMsg(e.message), null));
-    if (!r) return setBusy("");
-    newProject({ title: r.title, script: r.script, aspect: ep.aspect, style: ep.style, genre: ep.genre, minutes: ep.minutes });
+    setMsg("");
+    try {
+      // an episode from before the season plan: the story simply goes on from its script
+      const season = ep.season || { id: uid("season"), title: ep.title, line: ep.logline, type: "", goal: "", who: "", plan: [], world: "" };
+      const from = { ...ep, season, no: ep.no || 1 };
+      if (!ep.season) patchEp({ season, no: 1 });
+      const no = from.no + 1;
+      const there = useStudio.getState().episodes.find((e) => e.season?.id === season.id && e.no === no && e.script.trim());
+      if (there) {
+        openProject(there.id);
+        setMsg(`Episode ${no} is already written, so here it is.`);
+      } else {
+        await writeSeasonEpisode({ from, season, no, newProject, openProject, say: setBusy });
+        setMsg(`Episode ${no} is written: same cast, and it starts where this one cut off.`);
+      }
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
     setBusy("");
-    setMsg("Next episode written: same cast, story continues. Break it into scenes when ready.");
   };
   const sendToCanvas = () => {
     if (!ep) return;
@@ -458,47 +473,7 @@ export default function DramaStudio() {
         {msg && !busy && <p className="text-13 text-w60">{msg}</p>}
 
         {/* ---------------- 1 · Story ---------------- */}
-        {step === 0 && (
-          <div className="grid lg:grid-cols-2 gap-4">
-            <section className={card}>
-              <h2 className="text-18 font-bold">Write it from an idea</h2>
-              <textarea aria-label="Story idea" value={idea} onChange={(e) => setIdea(e.target.value)} placeholder="e.g. A market trader in Accra discovers her new boss is the man who ruined her family" className="h-24 rounded-10 bg-black/20 p-3 text-14 outline-none resize-y" />
-              <div className="flex flex-wrap gap-1.5">
-                {GENRES_DRAMA.map((g) => (
-                  <button key={g} onClick={() => (ep ? patchEp({ genre: g }) : newProject({ genre: g }))} className={pill((ep?.genre || "Romance") === g)}>{g}</button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-12">
-                <label className="flex items-center gap-2">
-                  <span className="text-w60">Length</span>
-                  {[1, 2, 3].map((m) => (
-                    <button key={m} onClick={() => (ep ? patchEp({ minutes: m }) : newProject({ minutes: m }))} className={pill((ep?.minutes || 1) === m)}>{m} min</button>
-                  ))}
-                </label>
-                <input value={setting} onChange={(e) => setSetting(e.target.value)} placeholder="Setting (optional), e.g. Lagos, rainy season" className="flex-1 min-w-[180px] h-8 rounded-8 bg-black/20 px-2 outline-none" />
-              </div>
-              <button disabled={!!busy || !idea.trim()} onClick={write} className="self-start h-10 px-5 rounded-10 bg-lime text-dark font-bold disabled:opacity-40">Write my episode (free)</button>
-            </section>
-            <section className={card}>
-              <h2 className="text-18 font-bold">Or bring your own script</h2>
-              <button onClick={() => file.current?.click()} className="h-24 rounded-10 border border-dashed border-w20 bg-black/20 grid place-items-center text-13 text-w60 hover:text-white">
-                Upload PDF, Word, Final Draft, Fountain or text (up to 10 MB)
-              </button>
-              <input ref={file} type="file" accept={SCRIPT_ACCEPT} hidden onChange={(e) => (e.target.files?.[0] && upload(e.target.files[0]), (e.target.value = ""))} />
-              <p className="text-12 text-w50">Or paste it into the script box below.</p>
-            </section>
-            {ep && (
-              <section className={`${card} lg:col-span-2`}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input aria-label="Episode title" value={ep.title} onChange={(e) => patchEp({ title: e.target.value })} className="flex-1 min-w-[200px] bg-transparent outline-none font-display font-bold text-20" />
-                  <span className="text-12 text-w50">{ep.script.split(/\s+/).filter(Boolean).length} words</span>
-                </div>
-                <textarea aria-label="Script" value={ep.script} onChange={(e) => patchEp({ script: e.target.value })} placeholder={"INT. MARKET - DAWN\n\nAMA sets out her kente cloth.\n\nAMA: Not today. Not him."} className="h-72 rounded-10 bg-black/20 p-3 font-mono text-12 leading-5 outline-none resize-y" />
-                <button disabled={!!busy || !ep.script.trim()} onClick={breakdown} className="self-start h-11 px-6 rounded-12 bg-lime text-dark font-bold disabled:opacity-40">Break into scenes & shots (free) →</button>
-              </section>
-            )}
-          </div>
-        )}
+        {step === 0 && <DramaStory ep={ep} busy={busy} setBusy={setBusy} setMsg={setMsg} newProject={newProject} openProject={openProject} breakdown={breakdown} />}
 
         {/* ---------------- 2 · Cast ---------------- */}
         {step === 1 && (
@@ -541,7 +516,9 @@ export default function DramaStudio() {
             )}
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
               {inEpisode.map((c) => {
-                const vlist = voices[c.voicePf || aPfs[0]?.id || ""] || [];
+                const vpf = aPfs.find((p) => p.id === c.voicePf) || aPfs[0];
+                const vkey = vpf ? `${vpf.id}|${hasAccents(vpf) ? c.accent || "" : ""}` : "";
+                const vlist = voices[vkey] || [];
                 return (
                   <div key={c.id} className={card}>
                     <div className="flex gap-3">
@@ -559,15 +536,19 @@ export default function DramaStudio() {
                       </div>
                     </div>
                     <textarea aria-label="Look" value={c.face} onChange={(e) => patchCast(c.id, { face: e.target.value })} placeholder="Looks: age, skin tone, hair, features, e.g. late 20s, dark skin, short natural hair, warm brown eyes" className="h-16 rounded-8 bg-black/20 p-2 text-12 outline-none resize-y" />
-                    <input aria-label="Outfit" value={c.wardrobe.find((w) => w.id === c.activeWardrobe)?.description || ""} onChange={(e) => patchCast(c.id, { wardrobe: c.wardrobe.map((w) => (w.id === c.activeWardrobe ? { ...w, description: e.target.value } : w)) })} placeholder="Outfit, e.g. kente-print blouse, gold hoops" className="h-8 rounded-8 bg-black/20 px-2 text-12 outline-none" />
+                    <input aria-label="Outfit" value={outfitOf(c)} onChange={(e) => patchCast(c.id, wear(c, e.target.value))} placeholder="Outfit, e.g. kente-print blouse, gold hoops" className="h-8 rounded-8 bg-black/20 px-2 text-12 outline-none" />
                     <button disabled={!!busy || (st.liveRenders && !portraitBy)} onClick={() => (st.liveRenders ? makePortrait(c) : st.set({ liveRenders: true }))} className="h-9 rounded-8 bg-white text-dark text-12 font-bold disabled:opacity-50">
                       {making === c.id ? "Working…" : st.liveRenders ? `${c.portraitUrl ? "New portrait" : "Make portrait"} · ~${portraitPrice} cr` : "Switch Live on to make it"}
                     </button>
                     {castErr[c.id] && <p className="text-12 text-[#ff5c9a]">{castErr[c.id]}</p>}
+                    <label className="flex items-center gap-2 text-12">
+                      <span className="text-w60">Accent</span>
+                      <Select label={`${c.name}'s accent`} value={c.accent || ""} onChange={(v) => setAccent(c, v)} options={ACCENT_OPTIONS} className="text-12 flex-1 min-w-0" />
+                    </label>
                     {aPfs.length ? (
                       <div className="flex items-center gap-1.5">
                         <Select label="Voice platform" value={c.voicePf || aPfs[0].id} onChange={(v) => patchCast(c.id, { voicePf: v, voiceId: "" })} options={aPfs.map((p) => ({ id: p.id, label: p.name }))} className="text-12 w-24" />
-                        <Select label="Voice" value={c.voiceId || ""} onChange={(v) => patchCast(c.id, { voicePf: c.voicePf || aPfs[0].id, voiceId: v, voiceLabel: vlist.find((x) => x.id === v)?.name })} options={[{ id: "", label: "Pick a voice…" }, ...vlist.map((v) => ({ id: v.id, label: `${v.name}${v.gender ? ` · ${v.gender}` : ""}` }))]} className="text-12 flex-1 min-w-0" />
+                        <Select label="Voice" value={c.voiceId || ""} onChange={(v) => patchCast(c.id, { voicePf: c.voicePf || aPfs[0].id, voiceId: v, voiceLabel: vlist.find((x) => x.id === v)?.name })} options={[{ id: "", label: !voices[vkey] ? "Loading voices…" : vlist.length ? "Pick a voice…" : "No voices found" }, ...(c.voiceId && !vlist.some((v) => v.id === c.voiceId) ? [{ id: c.voiceId, label: c.voiceLabel || "Current voice" }] : []), ...vlist.map((v) => ({ id: v.id, label: `${v.name}${v.gender ? ` · ${v.gender}` : ""}` }))]} className="text-12 flex-1 min-w-0" />
                         <button aria-label="Play voice sample" onClick={() => play(vlist.find((v) => v.id === c.voiceId)?.preview)} className="w-8 h-8 rounded-6 bg-w10">▶</button>
                       </div>
                     ) : (

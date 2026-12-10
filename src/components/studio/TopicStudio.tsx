@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useStudio, modelById, usableModels } from "@/lib/store";
 import { produceShot } from "@/lib/router";
 import { bridgeHeaders } from "@/lib/bridge";
-import { audioPlatforms, audioSeconds, listVoices, makeMusic, makeVoice, quoteMusic, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
+import { ACCENT_OPTIONS, hasAccents, audioPlatforms, audioSeconds, listVoices, makeMusic, makeVoice, quoteMusic, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
 import { CAPTIONS, FORMATS, STYLES, newTopicProject, planTopic, rewriteScene, sceneCount, topicIdeas, type TopicIdea, type TopicProject, type TopicScene } from "@/lib/topic";
 import type { Clip, ModelDef } from "@/lib/types";
 import { uid } from "@/lib/util";
@@ -79,11 +79,12 @@ export default function TopicStudio() {
   const [voices, setVoices] = useState<Voice[]>([]);
   const [vErr, setVErr] = useState("");
   const [gender, setGender] = useState("");
+  const [accent, setAccent] = useState("");
   useEffect(() => {
     if (!voicePf) return;
     let ok = true;
     setVErr("");
-    listVoices(voicePf, { language: proj.language, gender: gender || undefined })
+    listVoices(voicePf, { language: proj.language, gender: gender || undefined, accent })
       .then((v) => {
         if (!ok) return;
         setVoices(v);
@@ -94,7 +95,7 @@ export default function TopicStudio() {
       ok = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [voicePf?.id, proj.language, gender]);
+  }, [voicePf?.id, voicePf?.account, proj.language, gender, accent]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const play = (url?: string) => {
     audioRef.current?.pause();
@@ -425,6 +426,7 @@ export default function TopicStudio() {
                 </button>
               ))}
               <Select label="Voice gender" value={gender} onChange={setGender} options={[{ id: "", label: "Any" }, { id: "female", label: "Female" }, { id: "male", label: "Male" }]} className="text-12 w-auto" />
+              {hasAccents(voicePf) && <Select label="Voice accent" value={accent} onChange={setAccent} options={ACCENT_OPTIONS} className="text-12 w-auto" />}
             </div>
             {vErr && <p className="text-[11px] text-[#ff5c9a]">{vErr}</p>}
             {[0, 1].slice(0, proj.format === "podcast" ? 2 : 1).map((k) => (

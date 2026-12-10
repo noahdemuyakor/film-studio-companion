@@ -44,7 +44,7 @@ export async function mcpRpc(pf: Platform, method: string, params: unknown = {})
     const res = await fetch(`${st.bridgeUrl}/mcp/${encodeURIComponent(pf.id)}/rpc`, {
       method: "POST",
       headers: { "content-type": "application/json", ...(await bridgeHeaders()) },
-      body: JSON.stringify({ config: pf.mcpConfig, method, params }),
+      body: JSON.stringify({ config: pf.mcpConfig, account: pf.account || undefined, method, params }),
     });
     if (!res.ok) throw new Error(`Bridge ${res.status}: ${(await res.text()).slice(0, 160)}`);
     return (await res.json()).result;
@@ -53,10 +53,10 @@ export async function mcpRpc(pf: Platform, method: string, params: unknown = {})
   const token = await decryptSecret(pf.tokenEnc);
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };
   if (token) headers.authorization = `Bearer ${token}`;
-  if (sessions[pf.id]) headers["mcp-session-id"] = sessions[pf.id];
+  if (sessions[`${pf.id}@${pf.account || ""}`]) headers["mcp-session-id"] = sessions[`${pf.id}@${pf.account || ""}`];
   const res = await fetch(pf.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params }) });
   const sid = res.headers.get("mcp-session-id");
-  if (sid) sessions[pf.id] = sid;
+  if (sid) sessions[`${pf.id}@${pf.account || ""}`] = sid;
   if (res.status === 401) throw new Error("Server needs sign-in (OAuth 2.1). Paste an access token for this platform.");
   if (!res.ok) throw new Error(`MCP ${res.status}: ${(await res.text()).slice(0, 160)}`);
   if (res.status === 202) return null;
@@ -90,7 +90,7 @@ export function classifyTool(name: string, description = ""): McpTool["role"] {
 
 /** initialize → notifications/initialized → tools/list */
 export async function mcpDiscover(pf: Platform): Promise<McpTool[]> {
-  delete sessions[pf.id];
+  delete sessions[`${pf.id}@${pf.account || ""}`];
   await mcpRpc(pf, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "film-studio-companion", version: "1.0.0" } });
   try {
     await mcpRpc(pf, "notifications/initialized", {});

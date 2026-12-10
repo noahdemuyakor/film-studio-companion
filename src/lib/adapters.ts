@@ -18,6 +18,7 @@ export function detectAdapter(pf: Pick<Platform, "tools"> & Partial<Pick<Platfor
   if (n.has("openart_generate_image")) return "openart";
   if (n.has("create_video") && n.has("generation_status") && n.has("capabilities")) return "pixverse";
   if (n.has("flow_generate")) return "flow";
+  if (n.has("vids_generate_clip")) return "vids";
   if (n.has("generate_image") && n.has("wait_for_jobs") && n.has("download_media")) return "flick";
   if (n.has("generate_image") && n.has("fetch_status") && n.has("select_organization")) return "imagineart";
   return undefined;
@@ -167,14 +168,22 @@ export function canonName(name: string, kind: ModelKind): string {
 const FLOW_MODELS: CatalogEntry[] = [
   { native: "Nano Banana 3", name: "Nano Banana 3", kind: "image", credits: 0 },
   { native: "Nano Banana 2.1", name: "Nano Banana 2.1", kind: "image", credits: 0 },
-  { native: "Nano Banana Pro", name: "Nano Banana Pro", kind: "image", credits: 0 },
+  { native: "Nano Banana 2 Lite", name: "Nano Banana 2 Lite", kind: "image", credits: 0 },
+  // Nano Banana Pro was gone from Flow's menu on 10 December 2026
   // Omni 1.1 Flash and Veo 3.1 Fast and Quality left Flow on 7 December 2026
   { native: "Omni 1.2 Flash", name: "Omni 1.2 Flash", kind: "video", credits: 15, durations: range(3, 15), resolutions: ["360p", "720p"], baseRes: "720p" },
   { native: "Veo 3.1 - Lite", name: "Veo 3.1 Lite", kind: "video", credits: 10, durations: [8] },
 ];
 
+/** Google Vids doesn't sell credits: pictures use the account's Gemini allowance (0 here) and each clip is 1 of its monthly clips. */
+const VIDS_MODELS: CatalogEntry[] = [
+  { native: "image", name: "Google Vids Image", kind: "image", credits: 0 },
+  { native: "omni", name: "Google Vids Omni", kind: "video", credits: 1, durations: range(3, 15), resolutions: ["720p", "1080p"], baseRes: "720p" },
+];
+
 export async function catalog(pf: Platform, adapter: AdapterId): Promise<CatalogEntry[]> {
   if (adapter === "flow") return FLOW_MODELS;
+  if (adapter === "vids") return VIDS_MODELS;
   if (adapter === "flick") {
     const out: CatalogEntry[] = [];
     for (const kind of ["image", "video"] as const) {
@@ -423,7 +432,9 @@ export async function renderOn(pf: Platform, req: RenderRequest, onLine: Line = 
         ? await openart(pf, nat.id, nat.mode || (req.kind === "image" ? "text2image" : "text2video"), req, onLine)
         : adapter === "imagineart"
           ? await imagine(pf, nat.id, req, onLine)
-          : await flow(pf, nat.id, req, onLine);
+          : adapter === "vids"
+            ? await vids(pf, req, onLine)
+            : await flow(pf, nat.id, req, onLine);
   return { url };
 }
 
@@ -601,10 +612,35 @@ async function imagine(pf: Platform, model: string, req: RenderRequest, onLine: 
   throw new Error("ImagineArt is still rendering — it will appear in your ImagineArt assets.");
 }
 
+/** Flow only generates inside an open project: go back to the one used before, or make one. Opens the Flow window if needed. */
+export async function flowReady(pf: Platform, onLine: Line = () => {}) {
+  type S = { flow?: { inProject?: boolean; signedIn?: boolean; hint?: string } };
+  const look = async () => parse<S>(await call(pf, "flow_status", { detailed: false }))?.flow;
+  const now = await look();
+  if (now && !now.signedIn) throw new Error("Google Flow isn't signed in. Sign in with Google in the Flow window that opened, then try again.");
+  if (!now || now.inProject) return;
+  onLine("Google Flow: opening a project…");
+  const last = pf.adapterConfig?.projectId;
+  if (last) {
+    await call(pf, "flow_open_project", { id: last }).catch(() => ""); // deleted, or an older connector
+    if ((await look())?.inProject) return;
+  }
+  const made = parse<{ id?: string }>(await call(pf, "flow_new_project", { title: "Film Studio Companion" }));
+  for (let i = 0; i < 10 && !(await look())?.inProject; i++) await sleep(3000);
+  if (!(await look())?.inProject) throw new Error("Google Flow didn't open a project. Open one in the Flow window, then try again.");
+  if (made?.id)
+    useStudio.getState().update("platforms", (v) => v.map((p) => (p.id === pf.id && (p.account || "") === (pf.account || "") ? { ...p, adapterConfig: { ...p.adapterConfig, projectId: made.id, projectName: "Film Studio Companion" } } : p)));
+}
+
+/** Flow's own reason when a job fails, in place of raw JSON */
+const flowError = (w: string) => {
+  const e = parse<{ jobs?: { error?: string }[] }>(w)?.jobs?.find((j) => j.error)?.error || w.slice(0, 200);
+  return /no "[\d:]+" option/.test(e) ? `${e} Google changed Flow's menus: close and reopen the Claude desktop app so it loads the updated Flow connector, then try again.` : /popover/i.test(e) ? `${e} Leave the Flow window alone while it renders, then try again.` : e;
+};
+
 /* --- Google Flow: local files, handed to the page through the bridge --- */
 async function flow(pf: Platform, model: string, req: RenderRequest, onLine: Line): Promise<string> {
-  const status = parse<{ flow?: { inProject?: boolean; signedIn?: boolean; hint?: string } }>(await call(pf, "flow_status", { detailed: false }));
-  if (status?.flow && (!status.flow.signedIn || !status.flow.inProject)) throw new Error(`Google Flow: ${status.flow.hint || "open a project in the Flow Chrome window first"}`);
+  await flowReady(pf, onLine);
   const scene: Record<string, unknown> = { prompt: req.prompt, type: req.kind, model, max_credits: req.maxCredits };
   if (req.kind === "video") {
     scene.aspect_ratio = req.aspect === "9:16" ? "9:16" : "16:9";
@@ -629,14 +665,62 @@ async function flow(pf: Platform, model: string, req: RenderRequest, onLine: Lin
     const wj = parse<{ finished?: boolean }>(w);
     const paths = [...w.replace(/\\\\/g, "\\").matchAll(/[A-Za-z]:\\[^"\n]+?\.(mp4|mov|webm|png|jpe?g|webp)/gi)].map((m) => m[0]);
     if (paths.length) return shareLocalFile(paths[paths.length - 1]);
-    if (wj?.finished) throw new Error(`Google Flow finished without a file: ${w.slice(0, 200)}`);
-    if (/"status"\s*:\s*"(failed|error)/i.test(w) && wj?.finished !== false) throw new Error(`Google Flow failed: ${w.slice(0, 200)}`);
+    if (wj?.finished) throw new Error(`Google Flow: ${flowError(w)}`);
+    if (/"status"\s*:\s*"(failed|error)/i.test(w) && wj?.finished !== false) throw new Error(`Google Flow: ${flowError(w)}`);
     onLine("Google Flow is rendering…");
   }
   throw new Error("Google Flow is still rendering — the file will land in your flow-mcp-out folder.");
 }
 
-/** Copies a file Flow saved on this computer into the bridge's served folder and returns its URL. */
+/* --- Google Vids: works in one Vids video of its own, in the same Chrome window as Flow --- */
+async function vidsCall(pf: Platform, tool: string, args: Record<string, unknown>, onLine: Line = () => {}): Promise<Record<string, unknown>> {
+  type R = Record<string, unknown> & { still_working?: boolean; task_id?: string; result?: Record<string, unknown>; status?: string; error?: string };
+  let r = parse<R>(await call(pf, tool, args)) || {};
+  // slow work answers with a task to collect: never ask for the same thing twice
+  const task = r.still_working ? r.task_id : undefined;
+  for (let i = 0; task && i < 25 && (r.still_working || r.status === "running"); i++) {
+    onLine("Google Vids is working…");
+    r = parse<R>(await call(pf, "vids_wait", { task_id: task })) || {};
+  }
+  if (task && r.status !== "done" && !r.error) throw new Error("Google Vids is still working. The result will land in your vids-mcp-out folder.");
+  if (r.error) throw new Error(`Google Vids: ${r.error}`);
+  return r.result || r;
+}
+
+/** Signed in, with the app's own Vids video to work in. Returns that video's id. */
+export async function vidsReady(pf: Platform, onLine: Line = () => {}): Promise<string> {
+  const s = await vidsCall(pf, "vids_status", {});
+  if (s.signed_in === false) throw new Error("Google Vids isn't signed in. Sign in with Google in the window that opened, then try again.");
+  const last = pf.adapterConfig?.projectId;
+  if (last && (await vidsCall(pf, "vids_open", { video: last }).then(() => true, () => false))) return last;
+  onLine("Google Vids: making a video to work in…");
+  const made = await vidsCall(pf, "vids_new_video", { title: "Film Studio Companion" }, onLine);
+  const id = String(made.id || String(made.url || "").match(/\/d\/([\w-]+)/)?.[1] || "");
+  if (!id) throw new Error("Google Vids didn't open a new video. Open Vids in the Flow window and try again.");
+  useStudio.getState().update("platforms", (v) => v.map((p) => (p.id === pf.id && (p.account || "") === (pf.account || "") ? { ...p, adapterConfig: { ...p.adapterConfig, projectId: id, projectName: "Film Studio Companion" } } : p)));
+  return id;
+}
+
+async function vids(pf: Platform, req: RenderRequest, onLine: Line): Promise<string> {
+  const video = await vidsReady(pf, onLine);
+  const refs = (req.media || []).filter(usable);
+  let args: Record<string, unknown>;
+  if (req.kind === "image") {
+    if (refs.length) onLine("Google Vids makes pictures from words only, so the references are left out.");
+    args = { video, prompt: `${req.prompt} ${req.aspect} picture.`, insert: false, project: "FilmStudioCompanion" };
+  } else {
+    const first = refs.find((m) => m.role === "first");
+    args = { video, prompt: req.prompt, project: "FilmStudioCompanion", aspect: req.aspect === "9:16" ? "portrait" : "landscape", seconds: Math.min(15, Math.max(3, Math.round(req.duration || 5))), ...(req.resolution ? { resolution: req.resolution } : {}) };
+    if (first) Object.assign(args, { mode: "animate", file: (await refFile(first.url!)).path });
+    else if (refs.length) args.ingredients = await Promise.all(refs.slice(0, 3).map(async (m) => (await refFile(m.url!)).path));
+  }
+  onLine(`Google Vids: making the ${req.kind === "image" ? "picture" : "clip"}…`);
+  const r = await vidsCall(pf, req.kind === "image" ? "vids_generate_image" : "vids_generate_clip", args, onLine);
+  if (typeof r.file !== "string") throw new Error(req.kind === "image" ? "Google Vids made the picture but gave no file. Close and reopen the Claude desktop app so it loads the updated Vids connector." : "Google Vids finished without a file.");
+  return shareLocalFile(r.file);
+}
+
+/** Copies a file Flow or Vids saved on this computer into the bridge's served folder and returns its URL. */
 async function shareLocalFile(path: string): Promise<string> {
   const st = useStudio.getState();
   const r = await fetch(`${st.bridgeUrl}/media/import`, { method: "POST", headers: { "content-type": "application/json", ...(await bridgeHeaders()) }, body: JSON.stringify({ path }) });
@@ -649,8 +733,9 @@ async function shareLocalFile(path: string): Promise<string> {
 /* Pixmax: its CLI, run by the bridge's fixed /pixmax route             */
 /* ------------------------------------------------------------------ */
 
-async function pixmaxCall(body: Record<string, unknown>): Promise<unknown> {
+async function pixmaxCall(req: Record<string, unknown>): Promise<unknown> {
   const st = useStudio.getState();
+  const body = { ...req, account: st.platforms.find((p) => detectAdapter(p) === "pixmax")?.account || undefined };
   const r = await fetch(`${st.bridgeUrl}/pixmax`, { method: "POST", headers: { "content-type": "application/json", ...(await bridgeHeaders()) }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Pixmax: ${j.error || r.status}`);
@@ -664,6 +749,9 @@ function pmRows(j: unknown): Record<string, unknown>[] {
   if (!Array.isArray(d) && d && typeof d === "object") d = (d as { models?: unknown }).models;
   return Array.isArray(d) ? (d as Record<string, unknown>[]) : [];
 }
+
+/** Opens Pixmax's own sign-in page and waits for the approval. */
+export const pixmaxLogin = () => pixmaxCall({ action: "login" });
 
 export async function pixmaxStatus(): Promise<{ loggedIn: boolean; name?: string; tier?: string }> {
   const j = (await pixmaxCall({ action: "status" })) as { loggedIn?: boolean; account?: { name?: string; userTier?: string } };
@@ -980,6 +1068,7 @@ export function estimateOn(pf: Platform, modelId: string, kind: ModelKind, durat
   const nat = pf.nativeModels?.[modelId];
   const res = nat ? pickRes(resolution, nat.resolutions) : undefined;
   if (base === 0) return 0;
+  if ((pf.adapter || detectAdapter(pf)) === "vids") return base; // one clip, whatever its length
   const pixverse = (pf.adapter || detectAdapter(pf)) === "pixverse";
   if (nat && /^Omni 1\.2/.test(nat.id)) {
     // Google Flow: 3 a second up to 10 s, 6 a second for longer clips; a third of that at 360p

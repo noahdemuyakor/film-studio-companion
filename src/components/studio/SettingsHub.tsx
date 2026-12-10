@@ -5,7 +5,9 @@ import { useStudio } from "@/lib/store";
 import { CLAUDE_MODELS, testClaude } from "@/lib/engine";
 import { encryptSecret, maskSecret } from "@/lib/secure";
 import { addLedger, bridgeHealth, bridgeModule, claudePlatformWizard, mcpDiscover, syncBalance } from "@/lib/bridge";
-import { detectAdapter, flickCreateProject, flickProjects, pixmaxCanvas, pixmaxProjects, pixmaxStatus, syncCatalog } from "@/lib/adapters";
+import { detectAdapter, flickCreateProject, flickProjects, flowReady, vidsReady, pixmaxCanvas, pixmaxLogin, pixmaxProjects, pixmaxStatus, syncCatalog } from "@/lib/adapters";
+import { accountsOf, addAccount, removeAccount, renameAccount, switchAccount } from "@/lib/accounts";
+import { usePower } from "@/lib/power";
 import { MODE_LABEL } from "@/lib/platforms";
 import type { BridgeMode, Platform } from "@/lib/types";
 import { uid } from "@/lib/util";
@@ -152,7 +154,8 @@ function AdapterSetup({ p, patch }: { p: Platform; patch: (x: Partial<Platform>)
         </div>
       )}
       {p.adapter === "imagineart" && <p className="text-w50">Organization: {p.adapterConfig?.orgId ? "chosen" : "picked automatically on the first render (you have one)"}.</p>}
-      {p.adapter === "flow" && <p className="text-w50">Open a project in the Google Flow Chrome window before rendering. Images cost 0 credits; files are shared through the bridge.</p>}
+      {p.adapter === "flow" && <p className="text-w50">The app opens a Flow project by itself. Images cost 0 credits. Leave the Flow window alone while it renders.</p>}
+      {p.adapter === "vids" && <p className="text-w50">Vids has no credits: pictures use your Google account&apos;s Gemini allowance, and each clip counts as 1 of your monthly clips. Type how many clips your plan gives you under Balance. It works in the same window as Flow.</p>}
       {p.adapter === "openart" && <p className="text-w50">Renders go to your default OpenArt project. Each one is price-checked before it starts.</p>}
       {err && <p className="text-[#ff5c9a]">{err}</p>}
     </div>
@@ -181,6 +184,8 @@ function PlatformCard({ p }: { p: Platform }) {
         if (detectAdapter({ tools })) {
           models = await syncCatalog({ ...useStudio.getState().platforms.find((q) => q.id === p.id)!, tools, status: "connected" });
           const cur = useStudio.getState().platforms.find((q) => q.id === p.id)!;
+          if (cur.adapter === "flow") await flowReady(cur, setMsg);
+          if (cur.adapter === "vids") await vidsReady(cur, setMsg);
           if (cur.adapter === "flick" && !cur.adapterConfig?.projectId) {
             const mine = (await flickProjects(cur)).find((x) => /film studio companion/i.test(x.name));
             if (mine) patch({ adapterConfig: { ...cur.adapterConfig, projectId: mine.id, projectName: mine.name } });
@@ -188,8 +193,13 @@ function PlatformCard({ p }: { p: Platform }) {
         }
         setMsg(`Connected · ${tools.length} tools${models ? ` · ${models} models` : ""}${n !== null ? ` · live balance ${n}` : ""}`);
       } else if (p.mode === "cli" && detectAdapter(p) === "pixmax") {
-        const s = await pixmaxStatus();
-        if (!s.loggedIn) throw new Error("Pixmax CLI isn't signed in — run: pixmax auth login web");
+        let s = await pixmaxStatus();
+        if (!s.loggedIn) {
+          setMsg("Approve the Pixmax page that opened in your browser…");
+          await pixmaxLogin();
+          s = await pixmaxStatus();
+        }
+        if (!s.loggedIn) throw new Error("Pixmax isn't signed in yet. Press Connect and approve its page.");
         patch({ status: "connected", adapter: "pixmax", note: `Signed in as ${s.name || "you"}${s.tier ? ` (${s.tier.toLowerCase()})` : ""}` });
         setMsg("Loading Pixmax models (about a minute)…");
         const n = await syncCatalog({ ...useStudio.getState().platforms.find((q) => q.id === p.id)!, status: "connected" });
@@ -210,6 +220,23 @@ function PlatformCard({ p }: { p: Platform }) {
     }
     setBusy(false);
   };
+  const powering = usePower((s) => s.busy);
+  const accounts = accountsOf(p);
+  const account = accounts.find((a) => a.id === (p.account || "")) || accounts[0];
+  const isNew = !!p.account && !p.catalogAt;
+  const pickAccount = async (v: string) => {
+    setMsg("");
+    try {
+      if (v === "__new") await addAccount(p.id);
+      else {
+        const known = !v || !!accounts.find((a) => a.id === v)?.saved?.catalogAt;
+        switchAccount(p.id, v);
+        if (known) await connect();
+      }
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
   return (
     <article className="rounded-16 bg-[#262d32] border border-w5 p-4 flex flex-col gap-3 text-12">
       <div className="flex items-center gap-2">
@@ -222,6 +249,25 @@ function PlatformCard({ p }: { p: Platform }) {
           <Trash size={12} />
         </button>
       </div>
+      <div className="flex items-center gap-1.5">
+        <span className="text-w50 shrink-0">Account</span>
+        <div className="h-9 flex-1 min-w-0 rounded-8 bg-w5 px-3 flex items-center">
+          <Select label={`${p.name} account`} disabled={busy || powering} value={account.id} onChange={pickAccount} options={[...accounts.map((a) => ({ id: a.id, label: a.label || "Unnamed" })), { id: "__new", label: "+ Add another account…" }]} />
+        </div>
+        {accounts.length > 1 && <Input aria-label="Account name" value={account.label} onChange={(e) => renameAccount(p, e.target.value)} placeholder="Name it" className="w-28" />}
+        {p.account && (
+          <button disabled={busy || powering} onClick={() => confirm(`Remove ${account.label} from this app? Its sign-in on this computer is forgotten. Your ${p.name} account itself isn't touched.`) && removeAccount(p).then(() => setMsg("Removed. Press Connect to use the first account."), (e: Error) => setMsg(e.message))} className="text-w40 hover:text-white">
+            Remove
+          </button>
+        )}
+      </div>
+      {isNew && (
+        <p className="rounded-8 bg-w5 p-2 text-w70">
+          {p.adapter === "flow" || p.adapter === "vids"
+            ? "Press Sign in: a separate window opens for this account. Sign in with Google there, then press Sign in again."
+            : `First sign out of ${p.name} on its own website, or it may come back in with the account you're already using. Then press Sign in and choose the other account.`}
+        </p>
+      )}
       <div className="h-9 rounded-8 bg-w5 px-3 flex items-center">
         <Select label="Connection mode" value={p.mode} onChange={(v) => patch({ mode: v as BridgeMode, status: "disconnected" })} options={Object.entries(MODE_LABEL).map(([id, label]) => ({ id, label }))} />
       </div>
@@ -303,7 +349,7 @@ function PlatformCard({ p }: { p: Platform }) {
       )}
       <div className="flex items-center gap-2">
         <button disabled={busy} onClick={connect} className="h-8 px-3 rounded-8 bg-lime text-dark font-semibold disabled:opacity-50">
-          {busy ? "Connecting…" : p.mode.startsWith("mcp") ? "Connect & discover tools" : "Connect & sync"}
+          {busy ? "Connecting…" : isNew ? `Sign in to ${account.label}` : p.mode.startsWith("mcp") ? "Connect & discover tools" : "Connect & sync"}
         </button>
         <span className="text-w50 truncate">{msg || p.note}</span>
       </div>

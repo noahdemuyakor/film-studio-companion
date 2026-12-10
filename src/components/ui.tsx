@@ -10,10 +10,11 @@ export function Label({ children }: { children: ReactNode }) {
   return <p className="text-12 text-w50 leading-4">{children}</p>;
 }
 
-export function Select({ value, onChange, options, className = "", label }: { value: string; onChange: (v: string) => void; options: (string | { id: string; label: string })[]; className?: string; label?: string }) {
+export function Select({ value, onChange, options, className = "", label, disabled }: { value: string; onChange: (v: string) => void; options: (string | { id: string; label: string })[]; className?: string; label?: string; disabled?: boolean }) {
   return (
     <select
       aria-label={label}
+      disabled={disabled}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       // full width unless the caller gives its own width (w-24, w-auto, flex-1…), so side-by-side menus share the row

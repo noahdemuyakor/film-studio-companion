@@ -110,6 +110,16 @@ export const PRESET_PLATFORMS: Platform[] = [
     models: { "veo-3-1": 50, "omni-flash": 6, "nano-banana-2-1": 1, "nano-banana-pro": 2 },
     features: ["Multi-clip agent instruction chains", "Daily trial credits"],
   }),
+  p({
+    id: "pf_vids",
+    name: "Google Vids",
+    mode: "mcp-stdio",
+    mcpConfig: '{ "mcpServers": { "vids": { "command": "node", "args": ["~/vids-mcp/dist/index.js"] } } }',
+    balance: 10,
+    allotment: 10,
+    threshold: 0,
+    features: ["Omni clips from your Google plan", "Gemini pictures"],
+  }),
 ];
 
 export const MODE_LABEL: Record<BridgeMode, string> = {

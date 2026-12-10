@@ -19,7 +19,7 @@
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -609,6 +609,33 @@ async function researchRoute(res, url, body) {
   send(res, 200, await fn(body || {}));
 }
 
+/* ------------------------------ accounts ------------------------------ */
+// A platform's first account uses its normal sign-in. Every extra one keeps its own sign-in in its own folder, so
+// switching never signs anyone out.
+const ACCOUNTS = join(HOME, ".fsc-accounts");
+function accountDir(platform, account) {
+  if (!/^[A-Za-z0-9_-]{1,60}$/.test(String(platform)) || !/^[a-z0-9]{1,24}$/.test(String(account))) throw new Error("Bad account name");
+  return join(ACCOUNTS, platform, account);
+}
+function accountEnv(platform, account) {
+  if (!account) return {};
+  const dir = accountDir(platform, account);
+  mkdirSync(dir, { recursive: true });
+  // Google Flow: its own Chrome window and its own queue, on ports that stay the same for this account
+  const n = [...`${platform}/${account}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 500, 7);
+  return { MCP_REMOTE_CONFIG_DIR: dir, FLOW_MCP_HOME: dir, FLOW_MCP_CDP_PORT: String(9400 + n), FLOW_MCP_PORT: String(18200 + n), PIXMAX_CLI_HOME: dir, VIDS_MCP_HOME: dir, VIDS_MCP_PROFILE: join(dir, "chrome-profile"), VIDS_MCP_CDP_PORT: String(9400 + n) };
+}
+function forgetAccount(res, body) {
+  const dir = accountDir(body.platform, body.account);
+  servers.get(`${body.platform}@${body.account}`)?.child.kill();
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  } catch {
+    return send(res, 409, { error: "Its sign-in is still in use. Close that account's window and try again." });
+  }
+  send(res, 200, { ok: true });
+}
+
 /* ------------------------------- Pixmax ------------------------------- */
 // The Pixmax CLI (pixmax.cmd -> python launcher.py) can't be spawned without a shell, so the bridge runs its
 // launcher directly. Only these fixed, read-only or generate commands are reachable: no free-form arguments.
@@ -646,6 +673,7 @@ function runPixmax(res, body) {
   const a = body.action;
   let args;
   if (a === "status") args = ["--json", "auth", "login", "status"];
+  else if (a === "login") args = ["--json", "auth", "login", "web"]; // opens Pixmax's own approval page
   else if (a === "projects") args = ["--json", "project", "list"];
   else if (a === "files" && pmSafe(body.project)) args = ["--json", "project", "files", "--project", body.project];
   else if (a === "models" && /^GENERATE_(IMAGE|VIDEO)$/.test(body.type)) args = ["--json", "model", "search", "--type", body.type];
@@ -671,7 +699,7 @@ function runPixmax(res, body) {
     if (a === "image") args.push("--run");
     args.push("--allow-failed", "--timeout", "1500");
   } else return send(res, 400, { error: "Unsupported Pixmax request" });
-  const env = { ...process.env, PYTHONIOENCODING: "utf-8", ...(PIXMAX.home ? { PIXMAX_CLI_HOME: PIXMAX.home } : {}) };
+  const env = { ...process.env, PYTHONIOENCODING: "utf-8", ...(PIXMAX.home ? { PIXMAX_CLI_HOME: PIXMAX.home } : {}), ...accountEnv("pf_pixmax", body.account) };
   const child = spawn(PIXMAX.python, [PIXMAX.launcher, ...args], { shell: false, env, cwd: OUT });
   let out = "";
   let err = "";
@@ -696,14 +724,14 @@ function runPixmax(res, body) {
 /* ----------------------------- stdio MCP ----------------------------- */
 const servers = new Map(); // id -> { child, pending: Map, buf }
 
-function startServer(id, configText) {
+function startServer(id, configText, platform = id, account = "") {
   const cfg = JSON.parse(configText || "{}");
   const entries = Object.entries(cfg.mcpServers || {});
   if (!entries.length) throw new Error("mcpServers block is empty");
   const [, def] = entries[0];
   if (!allowed.has(def.command)) throw new Error(`"${def.command}" is not in bridge/allowed.json`);
-  const child = spawn(def.command, def.args || [], { shell: false, env: { ...process.env, ...(def.env || {}) } });
-  const s = { child, pending: new Map(), buf: "", nextId: 1 };
+  const child = spawn(def.command, (def.args || []).map((a) => (String(a).startsWith("~/") ? join(HOME, a.slice(2)) : a)), { shell: false, env: { ...process.env, ...(def.env || {}), ...accountEnv(platform, account) } });
+  const s = { child, pending: new Map(), buf: "", nextId: 1, wait: account ? 300000 : 120000 }; // a new account needs time to sign in
   child.stdout.on("data", (d) => {
     s.buf += String(d);
     let i;
@@ -747,7 +775,7 @@ function rpc(s, method, params) {
         s.child.kill();
       } catch {}
       fail(new Error("MCP server timed out: it has been restarted, so try again (approve a sign-in page if one opens)"));
-    }, 120000);
+    }, s.wait);
   });
 }
 
@@ -760,7 +788,8 @@ http
     if (req.method === "OPTIONS") return send(res, 204, "");
     if (req.headers["x-bridge-token"] !== TOKEN && !req.url.startsWith("/files/")) return send(res, 401, { error: "bad or missing x-bridge-token" });
     try {
-      if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, version: VERSION, allowed: [...allowed], outputDir: OUT, claude: CLAUDE_BIN, pixmax: !!PIXMAX });
+      if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, version: VERSION, allowed: [...allowed], outputDir: OUT, claude: CLAUDE_BIN, pixmax: !!PIXMAX, accounts: true });
+      if (req.method === "POST" && req.url === "/accounts/forget") return forgetAccount(res, await readBody(req));
       if (req.method === "POST" && req.url === "/cli/run") return runCli(req, res, await readBody(req));
       if (req.method === "POST" && req.url === "/claude") return runClaude(res, await readBody(req));
       if (req.method === "POST" && req.url === "/claude/status") return send(res, 200, await claudeStatus(!!(await readBody(req)).fresh));
@@ -773,8 +802,9 @@ http
       const m = req.url.match(/^\/mcp\/([^/]+)\/rpc$/);
       if (req.method === "POST" && m) {
         const body = await readBody(req);
-        const id = decodeURIComponent(m[1]);
-        const s = servers.get(id) || startServer(id, body.config);
+        const platform = decodeURIComponent(m[1]);
+        const id = body.account ? `${platform}@${body.account}` : platform;
+        const s = servers.get(id) || startServer(id, body.config, platform, body.account);
         return send(res, 200, { result: await rpc(s, body.method, body.params || {}) });
       }
       const f = req.url.match(/^\/files\/(.+)$/);

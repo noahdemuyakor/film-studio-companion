@@ -5,7 +5,7 @@ import { uid } from "@/lib/util";
 import Scene from "../Scene";
 import { Bars, Book, ChevronR, Folder, Image as ImageIcon, Minus, Music, Plus, Sliders, Wave } from "../Icons";
 import { Select } from "../ui";
-import { audioPlatforms, audioSeconds, listVoices, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
+import { ACCENT_OPTIONS, hasAccents, audioPlatforms, audioSeconds, listVoices, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
 import { ResizeHandle, usePanelSize } from "../Resize";
 
 type Take = { id: string; text: string; voice: string; castId?: string; rate: number; pitch: number; at: number; url?: string; seconds?: number; platform?: string };
@@ -45,12 +45,13 @@ export default function AudioStudio() {
   const enginePf = aPfs.find((p) => p.id === engine);
   const [pVoices, setPVoices] = useState<Voice[]>([]);
   const [pVoice, setPVoice] = useState("");
+  const [accent, setAccent] = useState("");
   const [quote, setQuote] = useState<number | null>(null);
   const [busy, setBusy] = useState("");
   useEffect(() => {
     if (!enginePf) return;
-    listVoices(enginePf).then((v) => (setPVoices(v), setPVoice((cur) => cur || v[0]?.id || ""))).catch((e) => setBusy(String(e)));
-  }, [enginePf?.id]);
+    listVoices(enginePf, { accent }).then((v) => (setPVoices(v), setPVoice((cur) => (v.some((x) => x.id === cur) ? cur : v[0]?.id || "")))).catch((e) => setBusy(String(e)));
+  }, [enginePf?.id, enginePf?.account, accent]);
   useEffect(() => {
     if (!enginePf || !pVoice || !script.trim()) return setQuote(null);
     const t = setTimeout(() => quoteVoice(enginePf, [{ text: script, voiceId: pVoice }]).then(setQuote), 700);
@@ -159,6 +160,7 @@ export default function AudioStudio() {
           </div>
           {enginePf && (
             <div className="flex items-center gap-1.5">
+              {hasAccents(enginePf) && <Select label="Voice accent" value={accent} onChange={setAccent} options={ACCENT_OPTIONS} className="text-12 w-28" />}
               <Select label="Platform voice" value={pVoice} onChange={setPVoice} options={pVoices.map((v) => ({ id: v.id, label: `${v.name}${v.accent ? ` · ${v.accent}` : ""}` }))} className="text-12 flex-1 min-w-0" />
               <button aria-label="Play voice sample" onClick={() => { const u = pVoices.find((v) => v.id === pVoice)?.preview; if (u) { player.current?.pause(); player.current = new Audio(u); player.current.play().catch(() => {}); } }} className="w-7 h-7 rounded-6 bg-w10">▶</button>
             </div>

@@ -50,20 +50,34 @@ async function pv<T = Record<string, unknown>>(pf: Platform, name: string, args:
   return { ...(((r?.structuredContent as T) || parse<T>(text) || {}) as T), _text: text };
 }
 
+/** Accents the voice library really has. Ghanaian and Kenyan are found through the voices' own descriptions. */
+export const ACCENTS = ["Ghanaian", "Nigerian", "South African", "Kenyan", "African", "American", "African American", "US Southern", "Canadian", "British", "Irish", "Scottish", "Australian", "Jamaican", "Caribbean", "Indian", "Filipino", "Singaporean", "French", "Spanish", "Italian", "German", "Russian", "Arabic", "Chinese", "Korean", "Japanese"];
+export const ACCENT_OPTIONS = [{ id: "", label: "Any accent" }, ...ACCENTS.map((a) => ({ id: a, label: a }))];
+/** PixVerse doesn't say what accent its voices have, so accents need Flick. */
+export const hasAccents = (pf?: Platform) => !!pf && adapterOf(pf) === "flick";
+
 const voiceCache = new Map<string, Promise<Voice[]>>();
 /** Voices a platform offers for narration (cached per platform, language and gender). */
-export function listVoices(pf: Platform, opts: { language?: string; gender?: string } = {}): Promise<Voice[]> {
-  const key = `${pf.id}|${opts.language || "en"}|${opts.gender || ""}`;
+export function listVoices(pf: Platform, opts: { language?: string; gender?: string; accent?: string } = {}): Promise<Voice[]> {
+  const accent = hasAccents(pf) ? opts.accent : "";
+  const key = `${pf.id}@${pf.account || ""}|${opts.language || "en"}|${opts.gender || ""}|${accent || ""}`;
   if (!voiceCache.has(key)) {
     const p = (async (): Promise<Voice[]> => {
       if (adapterOf(pf) === "flick") {
         const out: Voice[] = [];
-        for (const use_case of ["narrative_story", "conversational"]) {
+        const lang0 = opts.language && opts.language !== "en" ? { language: opts.language } : {};
+        const find = async (q: Record<string, unknown>) => {
           const j = parse<{ voices?: { voice_id: string; name: string; preview_url?: string; gender?: string; accent?: string; language?: string; description?: string }[] }>(
-            await call(pf, "search_voices", { use_case, ...(opts.gender ? { gender: opts.gender } : {}), ...(opts.language && opts.language !== "en" ? { language: opts.language } : {}) }),
+            await call(pf, "search_voices", { ...q, ...lang0 }),
           );
           (j?.voices || []).forEach((v) => out.push({ id: v.voice_id, name: v.name, preview: v.preview_url, gender: v.gender, accent: v.accent, language: v.language, note: v.description?.slice(0, 120) }));
-        }
+          return j?.voices?.length || 0;
+        };
+        if (accent) {
+          // men and women separately, so both are there; some accents are only named in the voices' descriptions
+          for (const gender of opts.gender ? [opts.gender] : ["female", "male"])
+            if (!(await find({ accent: accent.toLowerCase(), gender }))) await find({ search: accent.toLowerCase(), gender });
+        } else for (const use_case of ["narrative_story", "conversational"]) await find({ use_case, ...(opts.gender ? { gender: opts.gender } : {}) });
         // English-speaking voices first unless another language was asked for
         const lang = opts.language || "en";
         return [...out.filter((v) => v.language === lang), ...out.filter((v) => v.language !== lang)].filter((v, i, a) => a.findIndex((x) => x.id === v.id) === i);

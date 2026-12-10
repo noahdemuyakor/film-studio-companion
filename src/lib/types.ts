@@ -118,6 +118,7 @@ export interface CastMember {
   voicePf?: string; // platform voice for real dialogue
   voiceId?: string;
   voiceLabel?: string;
+  accent?: string; // filters the voices and is written into the shots
 }
 
 export interface CinemaSettings {
@@ -204,6 +205,18 @@ export interface Scene {
   shots: ShotPlan[];
 }
 
+/** A short-drama season from the guided Story step: every episode of it carries the plan. */
+export interface DramaSeason {
+  id: string;
+  title: string;
+  line: string;
+  type: string;
+  goal: string;
+  who: string;
+  plan: { title: string; story: string }[];
+  world: string;
+}
+
 export interface Episode {
   id: string;
   title: string;
@@ -220,6 +233,9 @@ export interface Episode {
   style?: string;
   genre?: string;
   minutes?: number;
+  season?: DramaSeason;
+  no?: number; // episode number in its season
+  original?: string; // the person's own script before it was fitted to the format
   exportUrl?: string;
   musicUrl?: string;
 }
@@ -249,6 +265,13 @@ export interface McpTool {
   role?: "generate" | "status" | "balance" | "models" | "assets" | "other";
 }
 
+/** One sign-in on a platform, with what belonged to it when it was last in use. */
+export interface PlatformAccount {
+  id: string; // "" = the first one
+  label: string;
+  saved?: Partial<Platform>;
+}
+
 export interface Platform {
   id: string;
   name: string;
@@ -269,6 +292,8 @@ export interface Platform {
   period: "monthly" | "daily";
   threshold: number; // keep at least this many credits
   catalogAt?: number; // when the model list was last loaded
+  account?: string; // the sign-in in use; empty = the first one
+  accounts?: PlatformAccount[]; // set once a second account is added
   models: Record<string, number>; // registry model id -> credits per render on this platform
   features: string[];
   tools: McpTool[];
@@ -278,7 +303,7 @@ export interface Platform {
   bridgeCode?: string;
   sample?: boolean;
   /** which built-in adapter drives real renders on this platform (detected from its tools) */
-  adapter?: "flick" | "openart" | "imagineart" | "flow" | "pixmax" | "pixverse";
+  adapter?: "flick" | "openart" | "imagineart" | "flow" | "vids" | "pixmax" | "pixverse";
   /** per-platform choices the adapter needs: Flick project, ImagineArt organization */
   adapterConfig?: { projectId?: string; projectName?: string; orgId?: string };
   /** registry model id -> this platform's own model id (and OpenArt mode) */
