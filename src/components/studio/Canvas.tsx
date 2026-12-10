@@ -593,7 +593,8 @@ function ScriptNode({ id, data }: NodeProps) {
   const rf = useReactFlow();
   const breakdown = async () => {
     setBusy(true);
-    const r = await breakdownScript(String(data.text || ""), cast);
+    const r = await breakdownScript(String(data.text || ""), cast).catch((e: Error) => (alert(e.message), null));
+    if (!r) return setBusy(false);
     const self = rf.getNode(id)!;
     const newNodes: Node[] = [];
     const newEdges: Edge[] = [];
@@ -828,7 +829,7 @@ function Assistant({ onClose }: { onClose: () => void }) {
     setText("");
     const chat = [...st.canvasChat, { role: "user" as const, text: msg }];
     st.set({ canvasChat: chat });
-    if (claudeSource() === "none") return st.set({ canvasChat: [...chat, { role: "assistant", text: "Connect Claude first: start the local bridge and save its token in Settings → Local bridge (or add an API key)." }] });
+    if (claudeSource() === "none") return st.set({ canvasChat: [...chat, { role: "assistant", text: "Connect Claude first: start the local bridge and save its token in Settings → Local bridge." }] });
     setBusy(true);
     const canvas = st.nodes
       .filter((n) => ["section", "text", "media"].includes(String(n.type)))

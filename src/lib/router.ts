@@ -81,9 +81,16 @@ export async function produceShot(input: ProduceInput, onStage?: (s: Shot["statu
   const { model } = input;
   let settings = input.settings;
   onStage?.("compiling");
-  const cont = input.fast ? { value: continuityLocal(input.cast, input.refs, settings, input.prev), mode: "local" as const } : await continuity(input.cast, input.refs, settings, input.prev);
-  const compiled = input.fast ? { value: cont.value && input.cast.length ? `${input.prompt}
+  let cont: { value: string; mode: "live" | "local" };
+  let compiled: { value: string; mode: "live" | "local" };
+  try {
+    cont = input.fast ? { value: continuityLocal(input.cast, input.refs, settings, input.prev), mode: "local" as const } : await continuity(input.cast, input.refs, settings, input.prev);
+    compiled = input.fast ? { value: cont.value && input.cast.length ? `${input.prompt}
 ${cont.value}` : input.prompt, mode: "local" as const } : await compilePrompt(input.prompt, settings, model, cont.value);
+  } catch (e) {
+    // Claude couldn't write the prompt: stop here, before any platform is asked or paid
+    return { id: uid("shot"), title: input.title, prompt: input.prompt, compiled: "", continuity: "", modelId: model.id, settings, refIds: input.refs.map((r) => r.id), castIds: input.cast.map((c) => c.id), extendBack: input.extendBack || 0, extendForward: input.extendForward || 0, status: "error", error: e instanceof Error ? e.message : String(e), seed: 0, credits: 0, createdAt: Date.now() };
+  }
   onStage?.("rendering", { compiled: compiled.value, continuity: cont.value });
   const asked = Math.min(30, settings.duration + (input.extendBack || 0) + (input.extendForward || 0));
   // keep the clip to a length the model really accepts (some go to 30 s, some only 8)

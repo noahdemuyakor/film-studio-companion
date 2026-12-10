@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { useStudio } from "./store";
 import { decryptSecret } from "./secure";
 
-export type ClaudeState = "checking" | "api" | "ready" | "signed-out" | "not-installed" | "bridge-off" | "bad-token" | "old-bridge" | "no-token";
+export type ClaudeState = "checking" | "ready" | "signed-out" | "not-installed" | "bridge-off" | "bad-token" | "old-bridge" | "no-token";
 export const useClaude = create<{ state: ClaudeState; plan: string; expiresAt: string | null; waiting: boolean; error: string; open: boolean }>(() => ({ state: "checking", plan: "", expiresAt: null, waiting: false, error: "", open: false }));
 
 async function post(path: string, body: unknown): Promise<Response> {
@@ -15,7 +15,6 @@ async function post(path: string, body: unknown): Promise<Response> {
 export async function refreshClaude(fresh = false): Promise<ClaudeState> {
   const st = useStudio.getState();
   const set = (state: ClaudeState, x: { plan?: string; expiresAt?: string | null } = {}) => (useClaude.setState({ state, plan: "", expiresAt: null, ...x }), state);
-  if (st.claudeKeyEnc) return set("api");
   if (!st.bridgeTokenEnc) return set("no-token");
   try {
     const r = await post("/claude/status", { fresh });

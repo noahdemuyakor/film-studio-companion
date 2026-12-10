@@ -5,12 +5,12 @@
  *  - compilePrompt     : Optical Prompt Compiler — UI camera state → model-specific prompt
  *  - continuity        : Continuity & Asset Guardian — cast/wardrobe/lighting descriptors
  *  - generateAdapter   : Zero-code adapter — raw API docs → registry entry + adapter code
- * With a Claude API key it calls the Anthropic Messages API from the browser. Without a key
- * (or if the call fails) it runs a local rule-based engine so the studio keeps working.
+ * Everything runs on the person's own Claude sign-in through Claude Code and the local bridge. There is no offline
+ * stand-in: when Claude can't answer, the task stops with the reason and nothing is spent.
  */
 import { useStudio } from "./store";
 import { decryptSecret } from "./secure";
-import { refreshClaude } from "./claudeAuth";
+import { refreshClaude, useClaude } from "./claudeAuth";
 import type { CastMember, CinemaSettings, Episode, ModelDef, PromptStyle, Scene, Shot, VaultRef } from "./types";
 import { tempoLabel } from "./presets";
 import { uid } from "./util";
@@ -23,12 +23,9 @@ export const CLAUDE_MODELS = [
 
 type Result<T> = { value: T; mode: "live" | "local"; note?: string };
 
-/** Which Claude the Power Engine will use: an API key, your Claude Code sign-in through the local bridge, or none. */
-export function claudeSource(): "api" | "claude-code" | "none" {
-  const st = useStudio.getState();
-  if (st.claudeKeyEnc) return "api";
-  if (st.bridgeTokenEnc) return "claude-code";
-  return "none";
+/** The Power Engine is Claude Code on this computer, reached through the local bridge. */
+export function claudeSource(): "claude-code" | "none" {
+  return useStudio.getState().bridgeTokenEnc ? "claude-code" : "none";
 }
 
 /** Claude through Claude Code on this computer (your Pro/Max sign-in), via the local bridge's /claude route. */
@@ -51,33 +48,21 @@ async function callClaudeCode(system: string, user: string): Promise<string | nu
   return String(j.text ?? "");
 }
 
-/** One Claude call: the API when a key is saved, otherwise Claude Code through the local bridge. null = no Claude set up. */
-export async function callClaude(system: string, user: string, maxTokens = 2000): Promise<string | null> {
-  const st = useStudio.getState();
-  const key = await decryptSecret(st.claudeKeyEnc);
-  if (!key) return callClaudeCode(system, user);
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": key,
-      "anthropic-version": "2023-06-01",
-      "anthropic-dangerous-direct-browser-access": "true",
-    },
-    body: JSON.stringify({
-      model: st.claudeModel,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: "user", content: user }],
-    }),
-  });
-  if (!res.ok) {
-    const t = await res.text();
-    throw new Error(`Claude API ${res.status}: ${t.slice(0, 200)}`);
-  }
-  const data = await res.json();
-  const text = (data.content || []).filter((c: { type: string }) => c.type === "text").map((c: { text: string }) => c.text).join("\n");
+/** One Claude call, always through Claude Code. Throws with the reason when Claude can't answer. */
+export async function callClaude(system: string, user: string, _maxTokens = 2000): Promise<string | null> {
+  const text = await callClaudeCode(system, user);
+  if (text === null) throw new Error("Claude isn't connected: save the local bridge's token in Settings.");
   return text;
+}
+
+let lastFailure = "";
+/** Why the last Claude call failed, in words for the page. */
+export const claudeFailure = () => `Claude couldn't answer, so nothing was made or spent. ${lastFailure}`.trim();
+/** Remember the reason, and bring up the sign-in when that's what is missing. */
+function claudeFailed(e: unknown): string {
+  lastFailure = e instanceof Error ? e.message : String(e);
+  void refreshClaude(true).then((s) => s !== "ready" && useClaude.setState({ open: true }));
+  return lastFailure;
 }
 
 /** callClaude for tools with their own fallback: a failed call (signed out, limit reached, bridge off) is logged and gives null. */
@@ -89,9 +74,8 @@ export async function askClaude(task: string, system: string, user: string, maxT
     if (text !== null) log({ task, mode: "live", model: useStudio.getState().claudeModel, ms: Math.round(performance.now() - t0), ok: true });
     return text;
   } catch (e) {
-    const note = e instanceof Error ? e.message : String(e);
-    log({ task, mode: "local", model: "local engine", ms: Math.round(performance.now() - t0), ok: false, note: `Claude call failed: ${note}` });
-    void refreshClaude(true);
+    const note = claudeFailed(e);
+    log({ task, mode: "live", model: useStudio.getState().claudeModel, ms: Math.round(performance.now() - t0), ok: false, note: `Claude call failed: ${note}` });
     return null;
   }
 }
@@ -102,25 +86,20 @@ function extractJson<T>(text: string): T {
   return JSON.parse(raw) as T;
 }
 
-async function run<T>(task: string, live: () => Promise<T | null>, local: () => T): Promise<Result<T>> {
+/** Every engine task is Claude's. There is no stand-in: a failed call stops the task with the reason. */
+async function run<T>(task: string, live: () => Promise<T | null>): Promise<Result<T>> {
   const st = useStudio.getState();
   const t0 = performance.now();
+  const done = (ok: boolean, note?: string) => st.log({ task, mode: "live", model: st.claudeModel, ms: Math.round(performance.now() - t0), ok, note });
   try {
-    const v = await live();
-    if (v !== null) {
-      st.log({ task, mode: "live", model: st.claudeModel, ms: Math.round(performance.now() - t0), ok: true });
-      return { value: v, mode: "live" };
-    }
+    const value = await live();
+    if (value === null) throw new Error("Claude gave no usable answer. Try again.");
+    done(true);
+    return { value, mode: "live" };
   } catch (e) {
-    const note = e instanceof Error ? e.message : String(e);
-    void refreshClaude(true);
-    const value = local();
-    st.log({ task, mode: "local", model: "local engine", ms: Math.round(performance.now() - t0), ok: false, note: `Claude call failed, used local engine: ${note}` });
-    return { value, mode: "local", note };
+    done(false, `Claude call failed: ${claudeFailed(e)}`);
+    throw new Error(claudeFailure());
   }
-  const value = local();
-  st.log({ task, mode: "local", model: "local engine", ms: Math.round(performance.now() - t0), ok: true, note: "No Claude set up (no bridge or API key)" });
-  return { value, mode: "local" };
 }
 
 /* ------------------------------------------------------------------ */
@@ -156,7 +135,6 @@ export async function continuity(cast: CastMember[], refs: VaultRef[], settings:
       );
       return text ? text.trim() : null;
     },
-    () => continuityLocal(cast, refs, settings, prev),
   );
 }
 
@@ -193,46 +171,6 @@ function moveText(m: { type: string; amount: number }) {
   return `${speed} ${m.type.toLowerCase()}`;
 }
 
-export function compileLocal(prompt: string, s: CinemaSettings, model: ModelDef, cont = ""): string {
-  const style: PromptStyle = model.promptStyle;
-  const subject = prompt.trim() || "a cinematic moment";
-  const moves = s.moves.map(moveText);
-  const pace = tempoLabel(s.tempo).toLowerCase();
-  const cam = CAMERA_TEXT[s.camera] || s.camera;
-  const lens = `${LENS_TEXT[s.lens] || s.lens}, ${s.focal}mm`;
-  const ap = apertureText(s.aperture);
-  const light = `${s.lighting.toLowerCase()} lighting`;
-  const genre = `${s.genre.toLowerCase()} tone`;
-
-  switch (style) {
-    case "tags":
-      return [subject, moves.join(" + "), cam, lens, ap, light, genre, `${pace} pacing`, cont && `consistency: ${cont}`, `${s.aspect}`, "cinematic, high detail, natural motion"]
-        .filter(Boolean)
-        .join(", ");
-    case "timecoded": {
-      const d = s.duration;
-      const a = Math.max(1, Math.round(d * 0.35));
-      const b = Math.max(a + 1, Math.round(d * 0.75));
-      return [
-        `[0-${a}s] ${subject}. Camera: ${moves[0] || "static"}.`,
-        `[${a}-${b}s] action develops with ${pace} pacing${moves[1] ? `, camera transitions into ${moves[1]}` : ""}.`,
-        `[${b}-${d}s] hold on the emotional beat, settle the frame.`,
-        `Look: ${cam}; ${lens}; ${ap}; ${light}; ${genre}.`,
-        cont && `Continuity: ${cont}.`,
-        s.audio ? "Audio: natural ambience and synced dialogue." : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    }
-    case "weighted":
-      return `(${subject}:1.3), (${s.lighting.toLowerCase()}:1.15), (${s.camera.toLowerCase()} look:1.1), ${lens}, ${ap}, ${genre}, cinematic still${cont ? `, ${cont}` : ""}\nNegative prompt: blurry, extra limbs, deformed hands, watermark, text, oversaturated, low quality`;
-    case "mj":
-      return `${subject}, ${light}, ${cam}, ${lens}, ${genre}${cont ? `, ${cont}` : ""} --ar ${s.aspect} --style raw --stylize 250`;
-    default:
-      return `${subject}. The camera performs a ${moves.join(", then a ")}, with ${pace} pacing. ${cap(cam)}, ${lens}, ${ap}. ${cap(light)} sets a ${genre}.${cont ? ` Continuity: ${cont}.` : ""}${s.audio && model.capabilities.includes("native_audio") ? " Sound: natural ambience, subtle room tone, dialogue in sync." : ""}`;
-  }
-}
-
 function cap(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -256,7 +194,6 @@ export async function compilePrompt(prompt: string, s: CinemaSettings, model: Mo
       );
       return text ? text.trim() : null;
     },
-    () => compileLocal(prompt, s, model, cont),
   );
 }
 
@@ -272,64 +209,6 @@ const EMOTIONS: [string, RegExp, number][] = [
   ["Joy", /\b(laugh|smile|dance|celebrat|kiss)\w*/i, 4],
   ["Curiosity", /\b(search|scan|find|look|wonder|envelope)\w*/i, 4],
 ];
-
-export function breakdownLocal(script: string, cast: CastMember[]): Pick<Episode, "title" | "logline" | "scenes"> {
-  const lines = script.split(/\r?\n/).map((l) => l.trim());
-  const title = lines.find((l) => l && !/^(INT|EXT)\./i.test(l)) || "Untitled episode";
-  const heading = /^(INT\.|EXT\.|INT\/EXT\.|SCENE\b)/i;
-  const blocks: { head: string; body: string[] }[] = [];
-  lines.forEach((l) => {
-    if (heading.test(l)) blocks.push({ head: l, body: [] });
-    else if (l && blocks.length) blocks[blocks.length - 1].body.push(l);
-  });
-  if (!blocks.length) {
-    // free-form idea: split into paragraphs / sentences into 3 acts
-    const sentences = script.replace(/\n+/g, " ").split(/(?<=[.!?])\s+/).filter(Boolean);
-    const n = sentences.length;
-    ["Setup", "Confrontation", "Resolution"].forEach((act, i) => {
-      const chunk = sentences.slice(Math.round((i * n) / 3), Math.round(((i + 1) * n) / 3));
-      if (chunk.length) blocks.push({ head: `SCENE ${i + 1} — ${act.toUpperCase()}`, body: chunk });
-    });
-  }
-  const names = new Set(cast.map((c) => c.name.toUpperCase()));
-  const scenes: Scene[] = blocks.map((b, i) => {
-    const dialogue = b.body
-      .map((l) => l.match(/^([A-Z][A-Z .'-]{1,30}):\s*(.+)$/))
-      .filter(Boolean)
-      .map((m) => ({ character: cap(m![1].toLowerCase()), line: m![2] }));
-    const action = b.body.filter((l) => !/^([A-Z][A-Z .'-]{1,30}):/.test(l));
-    const text = b.body.join(" ");
-    const emo = EMOTIONS.find(([, re]) => re.test(text)) || ["Neutral", /./, 3];
-    const caps = (text.match(/\b[A-Z]{3,}\b/g) || []).filter((w) => names.has(w) || /^[A-Z]{3,}$/.test(w));
-    const present = Array.from(new Set([...dialogue.map((d) => d.character), ...caps.map((w) => cap(w.toLowerCase()))])).filter((n) => !["INT", "EXT", "THE", "SCENE"].includes(n.toUpperCase()));
-    const location = b.head.replace(heading, "").replace(/^[\s—-]+/, "").trim() || `Scene ${i + 1}`;
-    const night = /night|dark|rain/i.test(b.head + text);
-    const shots = [
-      { id: uid("sp"), description: `Establishing: ${location.toLowerCase()}${action[0] ? ` — ${action[0]}` : ""}`, shotType: "Wide", movement: night ? "Crane Down" : "Dolly In", duration: 4, characters: [] as string[] },
-      ...dialogue.slice(0, 4).map((d, k) => ({
-        id: uid("sp"),
-        description: `${d.character} delivers: "${d.line}"`,
-        shotType: k % 2 ? "Over-the-shoulder" : "Medium close-up",
-        movement: emo[2] > 6 ? "Handheld" : "Static",
-        duration: Math.min(8, Math.max(3, Math.round(d.line.split(" ").length / 2.5))),
-        characters: [d.character],
-      })),
-      { id: uid("sp"), description: `Reaction / button: ${action[action.length - 1] || "hold on faces"}`, shotType: "Close-up", movement: "Dolly In", duration: 3, characters: present.slice(0, 2) },
-    ];
-    return {
-      id: uid("sc"),
-      title: `Scene ${i + 1}: ${location}`,
-      location,
-      beat: i === 0 ? "Inciting incident" : i === blocks.length - 1 ? "Climax / turn" : "Rising tension",
-      emotion: emo[0],
-      intensity: Math.min(10, emo[2] + (i === blocks.length - 1 ? 1 : 0)),
-      summary: action.slice(0, 2).join(" ") || text.slice(0, 160),
-      dialogue,
-      shots,
-    };
-  });
-  return { title, logline: scenes.map((s) => s.summary.split(".")[0]).filter(Boolean).slice(0, 2).join(". ") + ".", scenes };
-}
 
 export async function breakdownScript(script: string, cast: CastMember[]): Promise<Result<Pick<Episode, "title" | "logline" | "scenes">>> {
   return run(
@@ -347,7 +226,6 @@ Use vertical-drama pacing (hooks, reversals, cliffhanger). Durations in seconds 
       j.scenes = j.scenes.map((s) => ({ ...s, id: uid("sc"), dialogue: s.dialogue || [], shots: (s.shots || []).map((p) => ({ ...p, id: uid("sp"), characters: p.characters || [] })) }));
       return j;
     },
-    () => breakdownLocal(script, cast),
   );
 }
 
@@ -356,54 +234,6 @@ Use vertical-drama pacing (hooks, reversals, cliffhanger). Durations in seconds 
 /* ------------------------------------------------------------------ */
 
 export type AdapterDraft = Partial<ModelDef>;
-
-export function adapterLocal(docs: string): AdapterDraft {
-  const url = (docs.match(/https?:\/\/[^\s"'`)<>]+/g) || []).find((u) => !/docs|example\.com\/docs|github/.test(u)) || "";
-  const lower = docs.toLowerCase();
-  const kind = /video|fps|duration|frames/.test(lower) ? "video" : /speech|voice|tts|audio/.test(lower) && !/image/.test(lower) ? "audio" : "image";
-  const provider = /fal\.(run|ai)/.test(lower) ? "fal" : /replicate/.test(lower) ? "replicate" : /aiplatform|vertex/.test(lower) ? "vertex" : /openrouter/.test(lower) ? "openrouter" : /localhost|127\.0\.0\.1/.test(lower) ? "webhook" : "rest";
-  const keys = Array.from(new Set((docs.match(/"([a-z_][a-z0-9_]{1,40})"\s*:/gi) || []).map((k) => k.replace(/[":\s]/g, ""))));
-  const pick = (...c: string[]) => keys.find((k) => c.includes(k.toLowerCase()));
-  const paramMap: ModelDef["paramMap"] = {};
-  const set = (app: keyof ModelDef["paramMap"], ...c: string[]) => {
-    const k = pick(...c);
-    if (k) paramMap[app] = k;
-  };
-  set("prompt", "prompt", "text", "input_text", "caption");
-  set("negative_prompt", "negative_prompt", "negative");
-  set("aspect_ratio", "aspect_ratio", "aspectratio", "ratio", "size");
-  set("duration", "duration", "seconds", "length", "duration_seconds", "num_seconds");
-  set("resolution", "resolution", "quality");
-  set("cfg_scale", "cfg_scale", "guidance_scale", "guidance", "cfg");
-  set("seed", "seed");
-  set("reference_urls", "reference_image_urls", "image_urls", "reference_images", "refs");
-  set("first_frame_url", "image_url", "first_frame", "start_image", "init_image", "first_frame_image");
-  set("last_frame_url", "end_image_url", "last_frame", "tail_image_url", "end_image", "last_frame_image");
-  set("audio", "audio", "generate_audio", "with_audio");
-  if (!paramMap.prompt) paramMap.prompt = "prompt";
-  const resp = docs.match(/"(video|videos|images|output|data|result)"\s*:\s*[[{]?\s*"?(url|uri)?/i);
-  const responsePath = resp ? (resp[1].toLowerCase() === "images" || resp[1].toLowerCase() === "data" || resp[1].toLowerCase() === "videos" ? `${resp[1]}.0.url` : `${resp[1]}.url`) : kind === "video" ? "video.url" : "images.0.url";
-  const caps: ModelDef["capabilities"] = [];
-  if (kind === "video") caps.push("t2v");
-  if (kind === "image") caps.push("t2i");
-  if (paramMap.first_frame_url) caps.push(kind === "video" ? "i2v" : "i2i");
-  if (paramMap.last_frame_url) caps.push("first_last");
-  if (paramMap.reference_urls) caps.push("char_ref");
-  if (paramMap.audio || /native audio|with sound/.test(lower)) caps.push("native_audio");
-  if (/motion transfer|reference video|driving video/.test(lower)) caps.push("motion_transfer");
-  const nameMatch = docs.match(/^#?\s*([A-Z][\w .-]{2,40})(?:\s+API)?\s*$/m);
-  return {
-    name: nameMatch ? nameMatch[1].trim() : "New model",
-    kind,
-    provider,
-    endpoint: url,
-    capabilities: caps,
-    paramMap,
-    responsePath,
-    staticParams: "{}",
-    notes: `Parsed locally from ${keys.length} payload keys. Connect Claude for a deeper read of the docs.`,
-  };
-}
 
 export function adapterCode(d: AdapterDraft) {
   const map = JSON.stringify(d.paramMap || {}, null, 2).replace(/\n/g, "\n  ");
@@ -438,15 +268,11 @@ export async function generateAdapter(docs: string): Promise<Result<AdapterDraft
       if (!text) return null;
       return extractJson<AdapterDraft>(text);
     },
-    () => {
-      const d = adapterLocal(docs);
-      return { ...d, adapterCode: adapterCode(d) };
-    },
   );
 }
 
 export async function testClaude(): Promise<string> {
   const t = await callClaude("Reply with exactly: Power Engine online.", "ping", 20);
   if (t === null) throw new Error("Claude isn't set up: connect the local bridge below (uses your Claude Code sign-in) or save an API key.");
-  return `${t.trim()} (${claudeSource() === "api" ? "Anthropic API" : "Claude Code sign-in"})`;
+  return `${t.trim()} (Claude Code sign-in)`;
 }

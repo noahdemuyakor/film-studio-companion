@@ -59,9 +59,10 @@ export default function DramaStudio() {
   const write = async () => {
     const e = ep || newProject();
     setBusy("Claude is writing your episode…");
-    const r = await writeDramaScript({ idea, genre: e.genre || "Romance", minutes: e.minutes || 1, setting });
+    const r = await writeDramaScript({ idea, genre: e.genre || "Romance", minutes: e.minutes || 1, setting }).catch((e: Error) => (setMsg(e.message), null));
+    if (!r) return setBusy("");
     useStudio.getState().update("episodes", (v) => v.map((x) => (x.id === e.id ? { ...x, script: r.script, title: r.title, scenes: [], updatedAt: Date.now() } : x)));
-    setMsg(r.mode === "live" ? "Episode written. Read it, change anything, then break it into scenes." : "Claude isn't connected, so here's a small starter script to edit. Sign Claude Code in for a full episode.");
+    setMsg("Episode written. Read it, change anything, then break it into scenes.");
     setBusy("");
   };
   const upload = async (f: File) => {
@@ -79,7 +80,8 @@ export default function DramaStudio() {
   const breakdown = async () => {
     if (!ep?.script.trim()) return setMsg("Write or paste the script first.");
     setBusy("Claude is splitting the script into scenes, dialogue and shots…");
-    const r = await breakdownScript(ep.script, st.cast);
+    const r = await breakdownScript(ep.script, st.cast).catch((e: Error) => (setMsg(e.message), null));
+    if (!r) return setBusy("");
     patchEp({ ...r.value, title: ep.title || r.value.title, engine: r.mode });
     // everyone who appears joins the cast, so there is nothing to set up by hand
     const names = [...new Set(r.value.scenes.flatMap((sc) => [...sc.dialogue.map((d) => d.character), ...sc.shots.flatMap((s) => s.characters)]).map((n) => n.trim()).filter(Boolean))];
@@ -91,7 +93,7 @@ export default function DramaStudio() {
         return { id: uid("cast"), name: n.charAt(0) + n.slice(1).toLowerCase(), role: "Character", face: "", wardrobe: [w], activeWardrobe: w.id, voice: { name: "Neutral", style: "natural", pitch: 1 }, styleTags: [], locked: false, color: PALETTE[i % PALETTE.length] };
       });
     if (added.length) st.update("cast", (v) => [...v, ...added]);
-    setMsg(r.mode === "live" ? `${r.value.scenes.length} scenes and ${r.value.scenes.reduce((a, s) => a + s.shots.length, 0)} shots ready.` : "Split with the offline rules (Claude isn't connected).");
+    setMsg(`${r.value.scenes.length} scenes and ${r.value.scenes.reduce((a, s) => a + s.shots.length, 0)} shots ready.`);
     setBusy("");
     setStep(1);
   };
@@ -365,7 +367,8 @@ export default function DramaStudio() {
   const nextEpisode = async () => {
     if (!ep) return;
     setBusy("Claude is writing the next episode…");
-    const r = await writeDramaScript({ idea: ep.logline, genre: ep.genre || "Romance", minutes: ep.minutes || 1, previous: { title: ep.title, logline: ep.logline, script: ep.script } });
+    const r = await writeDramaScript({ idea: ep.logline, genre: ep.genre || "Romance", minutes: ep.minutes || 1, previous: { title: ep.title, logline: ep.logline, script: ep.script } }).catch((e: Error) => (setMsg(e.message), null));
+    if (!r) return setBusy("");
     newProject({ title: r.title, script: r.script, aspect: ep.aspect, style: ep.style, genre: ep.genre, minutes: ep.minutes });
     setBusy("");
     setMsg("Next episode written: same cast, story continues. Break it into scenes when ready.");

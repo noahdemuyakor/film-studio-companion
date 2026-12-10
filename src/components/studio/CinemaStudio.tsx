@@ -164,9 +164,13 @@ export default function CinemaStudio() {
 
   const previewPrompt = async () => {
     setPreview("Claude is compiling…");
-    const cont = await continuity(st.cast.filter((c) => st.castIds.includes(c.id)), st.vault.filter((r) => st.refIds.includes(r.id)), s, prevShot);
-    const c = await compilePrompt(st.prompt, s, model, cont.value);
-    setPreview(`${c.mode === "live" ? "Claude" : "Local engine"} → ${model.name}\n\n${c.value}`);
+    try {
+      const cont = await continuity(st.cast.filter((c) => st.castIds.includes(c.id)), st.vault.filter((r) => st.refIds.includes(r.id)), s, prevShot);
+      const c = await compilePrompt(st.prompt, s, model, cont.value);
+      setPreview(`Claude → ${model.name}\n\n${c.value}`);
+    } catch (e) {
+      setPreview(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const toTimeline = (shot: Shot) => {

@@ -135,11 +135,13 @@ export default function TopicStudio() {
   const writeScript = async () => {
     if (!proj.topic.trim()) return say("Type a topic first.");
     setBusy("Claude is writing the script and scenes…");
-    const { plan, mode } = await planTopic(proj);
+    const got = await planTopic(proj).catch((e: Error) => (say(e.message), null));
+    if (!got) return setBusy("");
+    const { plan } = got;
     const saved: TopicProject = { ...proj, plan, thumbnailUrl: undefined, musicUrl: undefined, exportUrl: undefined };
     if (p) st.update("topicProjects", (v) => v.map((q) => (q.id === p.id ? saved : q)));
     else st.set({ topicProjects: [saved, ...st.topicProjects], activeTopic: saved.id });
-    say(mode === "live" ? `Claude wrote ${plan.scenes.length} scenes.` : "Claude isn't connected: made a simple local plan. Start the bridge for a full script.");
+    say(`Claude wrote ${plan.scenes.length} scenes.`);
     setBusy("");
   };
 

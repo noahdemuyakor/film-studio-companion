@@ -4,7 +4,7 @@
  * plus a publish kit (title, description, tags, thumbnail), topic ideas, and a prompt builder for other AI tools.
  * Claude writes the plan; without Claude a simple local plan keeps the studio usable.
  */
-import { askClaude } from "./engine";
+import { askClaude, claudeFailure } from "./engine";
 import { uid } from "./util";
 
 export type TopicFormat = "long" | "short" | "podcast" | "single";
@@ -172,25 +172,7 @@ export async function planTopic(p: TopicProject): Promise<{ plan: TopicPlan; mod
       },
     };
   }
-  return { mode: "local", plan: planLocal(p) };
-}
-
-/** Without Claude: the topic (or pasted script) split into evenly paced scenes. */
-export function planLocal(p: TopicProject): TopicPlan {
-  const n = sceneCount(p);
-  const style = STYLES.find((s) => s.id === p.style) || STYLES[0];
-  const seconds = p.format === "short" ? Math.min(60, p.minutes * 60) : p.minutes * 60;
-  const sentences = (p.ownScript?.trim() || `${p.topic}. Here is what you need to know.`).split(/(?<=[.!?])\s+/).filter(Boolean);
-  const per = Math.max(1, Math.ceil(sentences.length / n));
-  const scenes: TopicScene[] = Array.from({ length: Math.min(n, Math.max(1, Math.ceil(sentences.length / per))) }, (_, i) => ({
-    id: uid("sc"),
-    narration: sentences.slice(i * per, (i + 1) * per).join(" "),
-    speaker: (i % 2) as 0 | 1,
-    visual: `${style.prompt}, ${p.topic}, scene ${i + 1}`,
-    seconds: Math.round((seconds / n) * 10) / 10,
-    status: "idle",
-  }));
-  return { title: p.topic, hook: scenes[0]?.narration || "", scenes, description: p.topic, tags: [], thumbnailPrompt: `${style.prompt}, ${p.topic}, bold thumbnail`, thumbnailText: p.topic.split(/\s+/).slice(0, 3).join(" "), musicPrompt: "calm instrumental documentary underscore" };
+  throw new Error(claudeFailure());
 }
 
 /** Claude rewrites one scene on request ("make it punchier", "show the market instead"). */
@@ -249,5 +231,5 @@ export async function buildPrompt(toolId: string, task: string, brief: string, e
     ),
   );
   if (r?.prompt) return { ...r, mode: "live" };
-  return { prompt: `${task}: ${brief}${extras ? `. ${extras}` : ""}. High detail, consistent style, clear composition, natural lighting.`, notes: "Claude isn't connected, so this is a simple template. Start the local bridge for a full prompt.", mode: "local" };
+  throw new Error(claudeFailure());
 }

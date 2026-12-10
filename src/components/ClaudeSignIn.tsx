@@ -3,24 +3,25 @@ import NextLink from "next/link";
 import { useEffect } from "react";
 import { useStudio } from "@/lib/store";
 import { cancelSignIn, refreshClaude, signInClaude, useClaude, type ClaudeState } from "@/lib/claudeAuth";
+import { powerUp, powerUpOnce, usePower } from "@/lib/power";
 import { useHydrated } from "./Hydrate";
 
 const TEXT: Record<ClaudeState, [string, string]> = {
   checking: ["Checking Claude…", ""],
-  ready: ["Claude is signed in", "Scripts, prompts, breakdowns and the coach all run on your own Claude plan."],
-  api: ["Using your Anthropic API key", "Clear the key in Settings to use your Claude sign-in instead."],
-  "signed-out": ["Claude is signed out", "Sign in once and the app uses your Claude plan. The sign-in is Claude's own page: this app never sees your password."],
+  ready: ["Claude is signed in", "Claude Code runs the whole app on your own Claude plan: scripts, prompts, breakdowns, planning and the coach."],
+  "signed-out": ["Claude is signed out", "Sign in once and the whole app powers up: Claude runs it and your platforms reconnect. The sign-in is Claude's own page: this app never sees your password."],
   "not-installed": ["Claude Code isn't installed", "The engine runs through Claude Code on this computer. Install it from claude.com/claude-code, then check again."],
   "bridge-off": ["The local bridge isn't running", "Claude and your platforms connect through it. Run start-bridge.ps1 in the app folder, then check again."],
   "bad-token": ["The bridge token doesn't match", "Copy the token the bridge prints when it starts into Settings → Local bridge."],
   "old-bridge": ["The bridge needs a restart", "It's running an older version without sign-in. Close it and run start-bridge.ps1 again."],
   "no-token": ["Connect the local bridge first", "Run start-bridge.ps1 in the app folder and save the token it prints in Settings → Local bridge."],
 };
-const good = (s: ClaudeState) => s === "ready" || s === "api";
+const good = (s: ClaudeState) => s === "ready";
 
 /** Claude's real state with the one thing to do next. */
 export default function ClaudeSignIn({ onlyWhenNeeded = false }: { onlyWhenNeeded?: boolean }) {
   const c = useClaude();
+  const power = usePower();
   if (onlyWhenNeeded && (good(c.state) || c.state === "checking")) return null;
   const [title, hint] = TEXT[c.state];
   const btn = "h-9 px-4 rounded-10 text-13 font-bold flex items-center";
@@ -35,12 +36,24 @@ export default function ClaudeSignIn({ onlyWhenNeeded = false }: { onlyWhenNeede
       {c.state === "ready" && c.expiresAt && <p className="text-12 text-w50">Sign-in lasts until {new Date(c.expiresAt).toLocaleDateString()}.</p>}
       {c.waiting && <p className="text-13 text-lime">Claude&apos;s sign-in is open in your browser. Approve it there. If it gives you a code, paste it into the “Claude sign-in” window, not here.</p>}
       {c.error && <p className="text-13 text-pink">{c.error}</p>}
+      {c.state === "ready" && power.steps.length > 0 && (
+        <ul className="flex flex-col gap-1 text-12">
+          {power.steps.map((p) => (
+            <li key={p.id} className="flex items-baseline gap-2">
+              <span className={p.state === "on" ? "text-lime" : p.state === "failed" ? "text-pink" : "text-w50"}>{p.state === "on" ? "✓" : p.state === "failed" ? "!" : "…"}</span>
+              <span className="w-24 shrink-0 font-semibold">{p.name}</span>
+              <span className="text-w60 min-w-0 break-words">{p.note}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex flex-wrap gap-2">
         {c.waiting ? (
           <button onClick={cancelSignIn} className={`${btn} bg-w10`}>Stop waiting</button>
         ) : (
           <>
             {c.state === "signed-out" && <button onClick={signInClaude} className={`${btn} bg-lime text-dark`}>Sign in with Claude</button>}
+            {c.state === "ready" && <button disabled={power.busy} onClick={powerUp} className={`${btn} bg-lime text-dark disabled:opacity-50`}>{power.busy ? "Powering up…" : "Power up the platforms"}</button>}
             {c.state === "ready" && <button onClick={signInClaude} className={`${btn} bg-w10`}>Sign in again or switch account</button>}
             {(c.state === "no-token" || c.state === "bad-token") && <NextLink href="/settings/#bridge" onClick={() => useClaude.setState({ open: false })} className={`${btn} bg-lime text-dark`}>Open bridge settings</NextLink>}
             <button onClick={() => refreshClaude(true)} className={`${btn} bg-w10`}>Check again</button>
@@ -66,7 +79,7 @@ export function ClaudeButton() {
 export function ClaudeDialog() {
   const hydrated = useHydrated();
   const open = useClaude((s) => s.open);
-  const key = useStudio((s) => `${s.claudeKeyEnc}|${s.bridgeTokenEnc}|${s.bridgeUrl}`);
+  const key = useStudio((s) => `${s.bridgeTokenEnc}|${s.bridgeUrl}`);
   useEffect(() => {
     if (!hydrated) return;
     const check = () => {
@@ -80,6 +93,11 @@ export function ClaudeDialog() {
       window.removeEventListener("focus", check);
     };
   }, [hydrated, key]);
+  // signed in: bring the rest of the engine up without being asked
+  const ready = useClaude((s) => s.state === "ready");
+  useEffect(() => {
+    if (hydrated && ready) powerUpOnce();
+  }, [hydrated, ready]);
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && useClaude.setState({ open: false });

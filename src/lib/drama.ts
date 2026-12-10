@@ -1,6 +1,6 @@
 "use client";
 /** Short Drama helpers: Claude writes a vertical micro-drama episode the breakdown can read. */
-import { askClaude } from "./engine";
+import { askClaude, claudeFailure } from "./engine";
 import type { CastMember } from "./types";
 
 export const GENRES_DRAMA = ["Romance", "Revenge", "Family drama", "Thriller", "Mystery", "Comedy", "Fantasy", "Horror", "Office drama", "Coming of age"];
@@ -23,12 +23,7 @@ export async function writeDramaScript(o: { idea: string; genre: string; minutes
     const title = text.match(/^TITLE:\s*(.+)$/m)?.[1]?.trim() || o.idea.slice(0, 60) || "Episode";
     return { title, script: text.replace(/^TITLE:.*\n?/m, "").trim(), mode: "live" };
   }
-  // without Claude: a tiny scaffold the user can fill in
-  return {
-    title: o.idea.slice(0, 60) || "Episode 1",
-    script: `INT. ${o.setting?.toUpperCase() || "APARTMENT"} - NIGHT\n\n${o.idea || "Two people with a secret meet again."}\n\nAMA: I didn't think you'd come back.\nKOFI: I didn't have a choice. They know.\n\nEXT. STREET - NIGHT\n\nAma runs into the rain.\n\nAMA: Then we run.`,
-    mode: "local",
-  };
+  throw new Error(text ? "Claude's answer wasn't a script. Try again, or say a bit more about the story." : claudeFailure());
 }
 
 /** Looks and outfits for characters that have none yet, taken from the script. Returns only what Claude filled in. */

@@ -1,0 +1,58 @@
+"use client";
+/** Power up: once Claude is signed in, reconnect every platform that is switched on and refresh its balance. */
+import { create } from "zustand";
+import { useStudio } from "./store";
+import { mcpDiscover, syncBalance } from "./bridge";
+import { detectAdapter, pixmaxStatus, syncCatalog } from "./adapters";
+import type { Platform } from "./types";
+
+export type PowerStep = { id: string; name: string; state: "waiting" | "on" | "failed"; note: string };
+export const usePower = create<{ busy: boolean; steps: PowerStep[] }>(() => ({ busy: false, steps: [] }));
+
+const platform = (id: string) => useStudio.getState().platforms.find((p) => p.id === id)!;
+const patch = (id: string, x: Partial<Platform>) => useStudio.getState().update("platforms", (v) => v.map((p) => (p.id === id ? { ...p, ...x } : p)));
+
+async function connect(p: Platform): Promise<string> {
+  if (p.mode === "cli") {
+    if (detectAdapter(p) !== "pixmax") return "";
+    if (!(await pixmaxStatus()).loggedIn) throw new Error("Not signed in");
+    patch(p.id, { status: "connected", adapter: "pixmax" });
+  } else {
+    const tools = await mcpDiscover(p);
+    patch(p.id, { tools, status: "connected", note: `${tools.length} tools discovered`, balanceSource: tools.some((t) => t.role === "balance") ? "live" : "manual" });
+  }
+  // a full model list takes a minute on some platforms, so it's only loaded when there isn't one yet
+  if (!Object.keys(platform(p.id).nativeModels || {}).length) await syncCatalog(platform(p.id));
+  const credits = p.mode === "cli" ? null : await syncBalance(platform(p.id));
+  return credits === null ? "Connected" : `${credits.toLocaleString()} credits`;
+}
+
+export async function powerUp(): Promise<void> {
+  if (usePower.getState().busy) return;
+  const list = useStudio.getState().platforms.filter((p) => p.enabled && p.mode !== "api" && (p.mcpConfig || p.url || p.command));
+  const mark = (id: string, x: Partial<PowerStep>) => usePower.setState((s) => ({ steps: s.steps.map((q) => (q.id === id ? { ...q, ...x } : q)) }));
+  usePower.setState({ busy: true, steps: list.map((p) => ({ id: p.id, name: p.name, state: "waiting", note: "Connecting…" })) });
+  await Promise.all(
+    list.map(async (p) => {
+      try {
+        mark(p.id, { state: "on", note: await connect(p) });
+      } catch (e) {
+        const note = e instanceof Error ? e.message : String(e);
+        patch(p.id, { status: "error", note });
+        mark(p.id, { state: "failed", note: /timed out/i.test(note) ? "No answer: approve its sign-in page if one opened, then power up again" : note.slice(0, 160) });
+      }
+    }),
+  );
+  usePower.setState({ busy: false });
+}
+
+/** Once per browser session, the first time Claude is found signed in. */
+export function powerUpOnce() {
+  try {
+    if (sessionStorage.getItem("fsc-powered")) return;
+    sessionStorage.setItem("fsc-powered", "1");
+  } catch {
+    if (usePower.getState().steps.length) return;
+  }
+  void powerUp();
+}

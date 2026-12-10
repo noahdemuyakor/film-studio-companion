@@ -15,7 +15,6 @@ import { useHydrated } from "../Hydrate";
 
 function EngineCard() {
   const st = useStudio();
-  const [key, setKey] = useState("");
   const [msg, setMsg] = useState("");
   return (
     <section id="engine" className="rounded-16 bg-[#262d32] border border-w5 p-5">
@@ -24,34 +23,19 @@ function EngineCard() {
         <h2 className="text-20 font-semibold">Claude Power Engine</h2>
       </div>
       <p className="mt-2 text-14 text-w60 max-w-[760px]">
-        Claude runs the Showrunner breakdowns, the Optical Prompt Compiler, the Continuity Guardian, the adapter generator and the credit router. It runs on
-        your Claude sign-in through Claude Code on this computer: start the <a href="#bridge" className="text-lime">local bridge</a> and save its token below, no
-        API key needed. An API key, if you save one here, is used instead (encrypted on this device, sent only to Anthropic). With neither, a local rule-based engine stands in.
+        Claude Code on this computer runs the whole app on your own Claude plan. Sign in once: Claude takes over the writing, prompts, breakdowns and planning, and
+        your platforms reconnect. If Claude can&apos;t answer, the app stops and tells you why instead of guessing.
       </p>
       <div className="mt-4 max-w-[760px]">
         <ClaudeSignIn />
       </div>
-      <div className="mt-4 grid grid-cols-1 md:grid-cols-[1fr_280px_auto_auto] gap-2 items-end">
-        <label className="text-12">
-          <span className="text-w50 font-semibold">Anthropic API key (optional) — {maskSecret(st.claudeKeyEnc)}</span>
-          <Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-…" />
-        </label>
+      <div className="mt-4 grid grid-cols-1 md:grid-cols-[280px_auto] justify-start gap-2 items-end">
         <label className="text-12">
           <span className="text-w50 font-semibold">Model</span>
           <div className="h-9 rounded-8 bg-w5 px-3 flex items-center">
             <Select label="Claude model" value={st.claudeModel} onChange={(v) => st.set({ claudeModel: v })} options={CLAUDE_MODELS} />
           </div>
         </label>
-        <button
-          onClick={async () => {
-            st.set({ claudeKeyEnc: key ? await encryptSecret(key) : "" });
-            setKey("");
-            setMsg(key ? "Key saved (encrypted)." : "Key removed.");
-          }}
-          className="h-9 px-4 rounded-8 bg-lime text-dark text-14 font-semibold"
-        >
-          {key ? "Save key" : "Clear key"}
-        </button>
         <button
           onClick={async () => {
             setMsg("Testing…");

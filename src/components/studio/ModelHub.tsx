@@ -71,9 +71,10 @@ function ModelModal({ initial, onClose }: { initial: ModelDef | null; onClose: (
   };
   const fromDocs = async () => {
     setBusy(true);
-    const r = await generateAdapter(docs);
+    const r = await generateAdapter(docs).catch((e: Error) => (setNote(e.message), null));
+    if (!r) return setBusy(false);
     set({ ...r.value, id: m.id, builtin: false, enabled: true } as Partial<ModelDef>);
-    setNote(`${r.mode === "live" ? "Claude" : "Local parser"} wrote the adapter${r.note ? ` (${r.note})` : ""}. Review the mapping, then save.`);
+    setNote("Claude wrote the adapter. Review the mapping, then save.");
     setTab("form");
     setBusy(false);
   };

@@ -41,7 +41,8 @@ export default function PromptBuilder() {
     if (!brief.trim()) return setMsg("Describe your idea first.");
     setBusy(true);
     setMsg("");
-    const r = await buildPrompt(toolId, task, brief, extras);
+    const r = await buildPrompt(toolId, task, brief, extras).catch((e: Error) => (setMsg(e.message), null));
+    if (!r) return setBusy(false);
     setOut(r);
     const item: Saved = { id: String(Date.now()), tool: tool.name, task, brief, prompt: r.prompt, at: Date.now() };
     const next = [item, ...saved].slice(0, 30);

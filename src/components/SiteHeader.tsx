@@ -42,7 +42,7 @@ const NAV: { label: string; href: string; key: string; badge?: Badge; sep?: bool
 /** Real engine status for the top bar: is Claude connected, and do Generate buttons spend real credits? */
 function useEngineStatus() {
   const hydrated = useHydrated();
-  const connected = useClaude((s) => s.state === "ready" || s.state === "api");
+  const connected = useClaude((s) => s.state === "ready");
   const live = useStudio((s) => s.liveRenders);
   return { hydrated, connected, live };
 }
@@ -67,7 +67,7 @@ function PromoBar({ slim, noLg }: { slim?: boolean; noLg?: boolean }) {
         <p className="text-14 font-semibold truncate">
           {connected
             ? "The Claude Power Engine plans every shot; you choose which platform's credits pay."
-            : "Sign in with Claude to switch on the Power Engine. Until then simple offline rules stand in."}
+            : "Sign in with Claude to switch on the Power Engine. Your platforms reconnect by themselves."}
         </p>
         <div className="ml-auto flex items-center gap-3 shrink-0">
           <NextLink href="/settings/" className="rounded-full bg-white text-dark text-12 font-semibold h-6 px-3 flex items-center">
