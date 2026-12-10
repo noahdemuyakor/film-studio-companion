@@ -195,6 +195,15 @@ export function imageShapes(modelId: string, pf?: Platform): string[] {
   const basic = ["1:1", "3:4", "9:16", "4:3", "16:9"];
   return on === "imagineart" ? basic : [...basic, "21:9"]; // ImagineArt quietly makes a square of any shape it doesn't know
 }
+/** The picture sizes it offers there. `all` is every size any platform has for the model. */
+export function imageSizes(modelId: string, pf: Platform | undefined, all: string[]): string[] {
+  const on = pf ? pf.adapter || detectAdapter(pf) : undefined;
+  if (on === "flow") return modelId === "nano-banana-3" ? ["1K", "2K"] : ["1K"];
+  const own = pf?.nativeModels?.[modelId]?.resolutions;
+  if (own?.length) return own;
+  const k = all.filter((r) => /k$/i.test(r)); // 1080p and 1K are the same step under two names
+  return k.length ? k : all;
+}
 const ratio = (a: string) => Math.log(Number(a.split(":")[0]) / Number(a.split(":")[1]));
 /** the offered shape nearest to the one asked for */
 export const nearestShape = (want: string, list: string[]) => (list.includes(want) ? want : [...list].sort((a, b) => Math.abs(ratio(a) - ratio(want)) - Math.abs(ratio(b) - ratio(want)))[0]);

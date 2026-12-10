@@ -3,7 +3,7 @@ import NextLink from "next/link";
 import { useState } from "react";
 import { modelById, useStudio, usableModels } from "@/lib/store";
 import { produceShot } from "@/lib/router";
-import { imageShapes, nearestShape } from "@/lib/adapters";
+import { imageShapes, imageSizes, nearestShape } from "@/lib/adapters";
 import { unitOf } from "@/lib/accounts";
 import { routeLocal } from "@/lib/bridge";
 import type { Shot } from "@/lib/types";
@@ -40,7 +40,7 @@ export default function ImageStudio() {
   const runsOn = st.platforms.find((p) => p.id === routeLocal(model, st.routeMode === "lock" ? "lock" : "cheapest", st.lockPlatform, st.platforms, 0, wantRes).platformId);
   const shapes = imageShapes(model.id, runsOn);
   const aspect = shape === "Auto" || shapes.includes(shape) ? shape : "Auto";
-  const sizes = runsOn?.nativeModels?.[model.id]?.resolutions?.length ? runsOn.nativeModels[model.id].resolutions! : resolutionOptions(model);
+  const sizes = imageSizes(model.id, runsOn, resolutionOptions(model));
   const res = nearestRes(wantRes, sizes);
   const price = usePrice(model, 0, res);
 
