@@ -21,7 +21,7 @@ async function connect(p: Platform, say: (note: string) => void): Promise<string
     const tools = await mcpDiscover(p);
     patch(p.id, { tools, status: "connected", note: `${tools.length} tools discovered`, balanceSource: tools.some((t) => t.role === "balance") ? "live" : "manual" });
   }
-  const credits = p.mode === "cli" ? null : await syncBalance(platform(p.id));
+  const credits = await syncBalance(platform(p.id));
   const note = credits === null ? "Connected" : `${credits.toLocaleString()} credits`;
   // new models come out all the time: reload the list twice a day, and keep the old one if that fails
   if (["flow", "vids"].includes(platform(p.id).adapter || "") || Date.now() - (platform(p.id).catalogAt || 0) > 12 * 3600e3) {

@@ -5,7 +5,7 @@ import { routeLocal } from "@/lib/bridge";
 import { quoteOn } from "@/lib/adapters";
 import { estimateCost } from "@/lib/router";
 import type { ModelDef, Platform, RefKind, RouteMode, Shot } from "@/lib/types";
-import { accountLabel } from "@/lib/accounts";
+import { accountLabel, unitOf } from "@/lib/accounts";
 import { artGradient, fileToDataUrl, uid } from "@/lib/util";
 import { Badge, Select } from "../ui";
 import { Copy, Film, Link, Plus, Rerun, Trash } from "../Icons";
@@ -72,7 +72,7 @@ export function ShotCard({ shot, onRerun, onChain, onTimeline, onDelete, onEdit 
         <Badge>{m?.name}</Badge>
         {pf && <Badge tone="lime">via {pf.name}</Badge>}
         <Badge tone={shot.engine === "live" ? "lime" : "gray"}>{shot.engine === "live" ? "Claude" : "prompt as written"}</Badge>
-        <span className="ml-auto text-w50">{shot.credits} cr</span>
+        <span className="ml-auto text-w50">{shot.credits} {unitOf(pf)}</span>
       </div>
       {shot.route && <p className="px-1 text-10 text-w40">{shot.route}</p>}
       {shot.compiled && (
@@ -131,7 +131,7 @@ export function LiveToggle() {
 /** Short label for one platform in a "Pay with" list: name, balance and anything that stops it being used. */
 function payLabel(p: Platform, modelOk: boolean | null) {
   const note = !p.enabled ? " · switched off" : modelOk === false ? " · doesn't have this model" : p.status !== "connected" ? " · not connected (preview only)" : "";
-  return `${p.name}${accountLabel(p) ? ` (${accountLabel(p)})` : ""} · ${p.balance.toLocaleString()} cr${note}`;
+  return `${p.name}${accountLabel(p) ? ` (${accountLabel(p)})` : ""} · ${p.balance.toLocaleString()} ${unitOf(p)}${note}`;
 }
 
 /**
@@ -463,6 +463,13 @@ export function RefPicker({
  * What a render will cost on the platform that will run it (the one chosen under "Pay with", or the cheapest on Auto),
  * at the chosen length and resolution: the platform's own free quote where it gives one (Flick, OpenArt), else an estimate.
  */
+/** The platform that would run this model now, under the current Pay with. */
+export function useRunsOn(model: ModelDef | undefined, duration = 0, resolution?: string): Platform | undefined {
+  const { routeMode, lockPlatform, platforms } = useStudio();
+  const id = model && routeLocal(model, routeMode === "lock" ? "lock" : "cheapest", lockPlatform, platforms, duration, resolution).platformId;
+  return platforms.find((p) => p.id === id);
+}
+
 export function usePrice(model: ModelDef | undefined, duration = 5, resolution?: string): number {
   const routeMode = useStudio((x) => x.routeMode);
   const lock = useStudio((x) => x.lockPlatform);

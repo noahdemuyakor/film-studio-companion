@@ -11,6 +11,9 @@ const patch = (id: string, x: Partial<Platform>) => useStudio.getState().update(
 export const accountsOf = (p: Platform): PlatformAccount[] => (p.accounts?.length ? p.accounts : [{ id: "", label: "Account 1" }]);
 export const accountLabel = (p: Platform) => (accountsOf(p).length > 1 ? accountsOf(p).find((a) => a.id === (p.account || ""))?.label || "" : "");
 
+/** what this platform counts in: Google Vids gives a number of clips a month, the others have credits */
+export const unitOf = (p?: Platform) => (p?.adapter === "vids" || p?.id === "pf_vids" ? "clips" : "cr");
+
 const keep = (p: Platform): Partial<Platform> => ({ balance: p.balance, balanceSource: p.balanceSource, allotment: p.allotment, tokenEnc: p.tokenEnc, adapterConfig: p.adapterConfig, models: p.models, nativeModels: p.nativeModels, catalogAt: p.catalogAt, status: p.status });
 
 /** Puts the current account away and brings another one back. Connect afterwards. */

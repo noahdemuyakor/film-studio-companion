@@ -9,7 +9,7 @@ import type { LedgerEntry, McpTool, MediaInput, ModelDef, Platform, RouteMode, R
 import { getPath, uid } from "./util";
 import { estimateCost } from "./router";
 import { callClaude, claudeSource } from "./engine";
-import { detectAdapter, estimateOn, quoteOn, renderOn } from "./adapters";
+import { detectAdapter, estimateOn, ownBalance, quoteOn, renderOn } from "./adapters";
 
 /* ------------------------------ MCP client ------------------------------ */
 
@@ -249,6 +249,16 @@ export function addLedger(platformId: string, delta: number, reason: string, sou
 /** Ask the platform for its live balance (MCP balance tool or API path). Returns null when unavailable. */
 export async function syncBalance(pf: Platform): Promise<number | null> {
   try {
+    const own = pf.status === "connected" ? await ownBalance(pf) : undefined;
+    if (own === null) return null;
+    if (own !== undefined) {
+      // the person may have switched account while the platform was answering
+      const now = useStudio.getState().platforms.find((x) => x.id === pf.id);
+      if (!now || (now.account || "") !== (pf.account || "")) return null;
+      addLedger(pf.id, 0, "Live balance sync", "live", own);
+      useStudio.getState().update("platforms", (v) => v.map((x) => (x.id === pf.id ? { ...x, balanceSource: "live" as const } : x)));
+      return own;
+    }
     if ((pf.mode === "mcp-remote" || pf.mode === "mcp-stdio") && pf.status === "connected") {
       // re-check by name: tool lists saved before this fix may have generate tools tagged as "balance"
       const tool = pf.tools.find((t) => isBalanceTool(t.name))?.name || (pf.balancePath && isBalanceTool(pf.balancePath) ? pf.balancePath : "");

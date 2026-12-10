@@ -166,7 +166,7 @@ export function canonName(name: string, kind: ModelKind): string {
 }
 
 const FLOW_MODELS: CatalogEntry[] = [
-  { native: "Nano Banana 3", name: "Nano Banana 3", kind: "image", credits: 0 },
+  { native: "Nano Banana 3", name: "Nano Banana 3", kind: "image", credits: 0, resolutions: ["1K", "2K"] },
   { native: "Nano Banana 2.1", name: "Nano Banana 2.1", kind: "image", credits: 0 },
   { native: "Nano Banana 2 Lite", name: "Nano Banana 2 Lite", kind: "image", credits: 0 },
   // Nano Banana Pro was gone from Flow's menu on 10 December 2026
@@ -180,6 +180,24 @@ const VIDS_MODELS: CatalogEntry[] = [
   { native: "image", name: "Google Vids Image", kind: "image", credits: 0 },
   { native: "omni", name: "Google Vids Omni", kind: "video", credits: 1, durations: range(3, 15), resolutions: ["720p", "1080p"], baseRes: "720p" },
 ];
+
+const SHAPES = ["1:1", "4:5", "3:4", "2:3", "9:16", "5:4", "4:3", "3:2", "16:9", "21:9"];
+const BANNERS = ["4:1", "8:1", "1:4", "1:8"];
+/** The shapes an image model takes on the platform that will run it (read from Flow's menu, OpenArt's forms and ImagineArt's list, 10 December 2026). */
+export function imageShapes(modelId: string, pf?: Platform): string[] {
+  const on = pf ? pf.adapter || detectAdapter(pf) : undefined;
+  if (/^nano-banana/.test(modelId)) {
+    if (on === "flow") return [...SHAPES, ...BANNERS];
+    if (on === "imagineart" && /^nano-banana-(3|lite)$/.test(modelId)) return [...SHAPES, ...BANNERS];
+    if (on === "imagineart" && modelId === "nano-banana-2-1") return [...SHAPES.filter((x) => x !== "21:9"), ...BANNERS];
+    return SHAPES;
+  }
+  const basic = ["1:1", "3:4", "9:16", "4:3", "16:9"];
+  return on === "imagineart" ? basic : [...basic, "21:9"]; // ImagineArt quietly makes a square of any shape it doesn't know
+}
+const ratio = (a: string) => Math.log(Number(a.split(":")[0]) / Number(a.split(":")[1]));
+/** the offered shape nearest to the one asked for */
+export const nearestShape = (want: string, list: string[]) => (list.includes(want) ? want : [...list].sort((a, b) => Math.abs(ratio(a) - ratio(want)) - Math.abs(ratio(b) - ratio(want)))[0]);
 
 export async function catalog(pf: Platform, adapter: AdapterId): Promise<CatalogEntry[]> {
   if (adapter === "flow") return FLOW_MODELS;
@@ -531,7 +549,9 @@ async function openart(pf: Platform, model: string, mode: string, req: RenderReq
   const params: Record<string, unknown> = { prompt: req.prompt };
   const pick = (re: RegExp) => Object.keys(props).find((k) => re.test(k));
   const ar = pick(/aspect/i);
+  const shapes = ar ? (props[ar].enum || []).map(String).filter((x) => /^[\d.]+:[\d.]+$/.test(x)) : [];
   if (ar && (!props[ar].enum || props[ar].enum!.includes(req.aspect))) params[ar] = req.aspect;
+  else if (ar && shapes.length) params[ar] = nearestShape(req.aspect, shapes);
   const dur = pick(/duration/i);
   if (dur && req.kind === "video") {
     const opts = props[dur].enum as (string | number)[] | undefined;
@@ -650,7 +670,10 @@ async function flow(pf: Platform, model: string, req: RenderRequest, onLine: Lin
       scene.duration = Math.min(15, Math.max(3, Math.round(req.duration || 5)));
       if (req.resolution) scene.resolution = req.resolution;
     }
-  } else if (["16:9", "9:16", "1:1", "4:3", "3:4"].includes(req.aspect)) scene.aspect_ratio = req.aspect;
+  } else {
+    if ([...SHAPES, ...BANNERS].includes(req.aspect)) scene.aspect_ratio = req.aspect;
+    if (req.resolution) scene.image_size = req.resolution.toLowerCase();
+  }
   const refs = (req.media || []).filter(usable);
   if (refs.length) {
     onLine("Google Flow: preparing references…");
@@ -664,7 +687,7 @@ async function flow(pf: Platform, model: string, req: RenderRequest, onLine: Lin
   } catch (e) {
     // a connector that is still running its old code can't work Flow's new shape menu. It stops before anything is made
     // or charged, so ask again and let the prompt and Flow's current setting decide the shape.
-    if (req.kind !== "image" || !scene.aspect_ratio || !/has no "[\d:]+" option/.test(String(e))) throw e;
+    if (req.kind !== "image" || !scene.aspect_ratio || !/has no "[\d:]+" option|aspect_ratio/.test(String(e))) throw e;
     onLine("Google Flow: trying again with the shape set in Flow…");
     const { aspect_ratio, ...rest } = scene;
     return await flowJob(pf, { ...rest, prompt: `${req.prompt} ${aspect_ratio} picture.` }, onLine);
@@ -771,6 +794,20 @@ export const pixmaxLogin = () => pixmaxCall({ action: "login" });
 export async function pixmaxStatus(): Promise<{ loggedIn: boolean; name?: string; tier?: string }> {
   const j = (await pixmaxCall({ action: "status" })) as { loggedIn?: boolean; account?: { name?: string; userTier?: string } };
   return { loggedIn: !!j?.loggedIn, name: j?.account?.name, tier: j?.account?.userTier };
+}
+
+/** Balances that aren't behind a plain balance tool: Flow's account panel and Pixmax's credit command. undefined = not one of these. */
+export async function ownBalance(pf: Platform): Promise<number | null | undefined> {
+  const on = pf.adapter || detectAdapter(pf);
+  if (on === "flow") {
+    const n = parse<{ flow?: { credits_remaining?: number } }>(await call(pf, "flow_status", { detailed: true }))?.flow?.credits_remaining;
+    return typeof n === "number" ? n : null;
+  }
+  if (on === "pixmax") {
+    const n = ((await pixmaxCall({ action: "credit" })) as { data?: { totalBalance?: number } })?.data?.totalBalance;
+    return typeof n === "number" ? n : null;
+  }
+  return on === "vids" ? null : undefined; // Vids only says whether clips are left, not how many
 }
 
 async function pixmaxCatalog(): Promise<CatalogEntry[]> {

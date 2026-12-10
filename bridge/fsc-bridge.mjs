@@ -673,6 +673,7 @@ function runPixmax(res, body) {
   const a = body.action;
   let args;
   if (a === "status") args = ["--json", "auth", "login", "status"];
+  else if (a === "credit") args = ["--json", "auth", "credit"];
   else if (a === "login") args = ["--json", "auth", "login", "web"]; // opens Pixmax's own approval page
   else if (a === "projects") args = ["--json", "project", "list"];
   else if (a === "files" && pmSafe(body.project)) args = ["--json", "project", "files", "--project", body.project];

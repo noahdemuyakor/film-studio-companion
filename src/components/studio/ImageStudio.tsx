@@ -3,20 +3,22 @@ import NextLink from "next/link";
 import { useState } from "react";
 import { modelById, useStudio, usableModels } from "@/lib/store";
 import { produceShot } from "@/lib/router";
-import { ASPECTS } from "@/lib/presets";
+import { imageShapes, nearestShape } from "@/lib/adapters";
+import { unitOf } from "@/lib/accounts";
+import { routeLocal } from "@/lib/bridge";
 import type { Shot } from "@/lib/types";
 import { uid } from "@/lib/util";
 import Scene from "../Scene";
 import { At, Book, ChevronR, Close, Diamond, Expand, Grid, Minus, Plus, Spark } from "../Icons";
 import { Select } from "../ui";
-import { PayWith, RefPicker, ShotCard, usePrice, type PickedRef } from "./shared";
+import { nearestRes, PayWith, RefPicker, resolutionOptions, ShotCard, usePrice, type PickedRef } from "./shared";
 import { useHydrated } from "../Hydrate";
 
 /** the offered shape nearest to the picture's own, so an edit keeps its frame */
-const shapeOf = (url: string) =>
+const shapeOf = (url: string, shapes: string[]) =>
   new Promise<string>((ok) => {
     const i = new Image();
-    i.onload = () => ok(["1:1", "3:4", "4:3", "9:16", "16:9"].map((a) => [a, Math.abs(Math.log(i.naturalWidth / i.naturalHeight / (Number(a.split(":")[0]) / Number(a.split(":")[1]))))] as const).sort((x, y) => x[1] - y[1])[0][0]);
+    i.onload = () => ok(nearestShape(`${i.naturalWidth}:${i.naturalHeight}`, shapes));
     i.onerror = () => ok("1:1");
     i.src = url;
   });
@@ -25,15 +27,21 @@ export default function ImageStudio() {
   const st = useStudio();
   const hydrated = useHydrated();
   const [text, setText] = useState("");
-  const [aspect, setAspect] = useState("Auto");
+  const [shape, setAspect] = useState("Auto");
   const [quality, setQuality] = useState("High");
-  const [res, setRes] = useState("2K");
+  const [wantRes, setRes] = useState("2K");
   const [batch, setBatch] = useState(1);
   const [banner, setBanner] = useState(true);
   const [busy, setBusy] = useState(false);
   const [refs, setRefs] = useState<PickedRef[]>([]);
   const imageModels = usableModels(st.models, st.platforms, "image");
   const model = modelById(st.models, st.imageModelId);
+  // the shapes and sizes the platform that will run it really offers
+  const runsOn = st.platforms.find((p) => p.id === routeLocal(model, st.routeMode === "lock" ? "lock" : "cheapest", st.lockPlatform, st.platforms, 0, wantRes).platformId);
+  const shapes = imageShapes(model.id, runsOn);
+  const aspect = shape === "Auto" || shapes.includes(shape) ? shape : "Auto";
+  const sizes = runsOn?.nativeModels?.[model.id]?.resolutions?.length ? runsOn.nativeModels[model.id].resolutions! : resolutionOptions(model);
+  const res = nearestRes(wantRes, sizes);
   const price = usePrice(model, 0, res);
 
   const [hint, setHint] = useState("");
@@ -68,7 +76,7 @@ export default function ImageStudio() {
     if (!text.trim()) return setHint("Say what to change.");
     setHint("");
     setBusy(true);
-    const settings = { ...st.settings, aspect: aspect === "Auto" ? await shapeOf(pic.url) : aspect, resolution: res, duration: 0 };
+    const settings = { ...st.settings, aspect: aspect === "Auto" ? await shapeOf(pic.url, shapes) : aspect, resolution: res, duration: 0 };
     const title = `Edit of ${pic.name || "picture"}`.replace(/^(Edit of )+/, "Edit of ").slice(0, 60);
     const temp: Shot = { id: uid("tmp"), title, prompt: text, compiled: "", continuity: "", modelId: model.id, settings, refIds: [], castIds: [], extendBack: 0, extendForward: 0, status: "rendering", seed: 0, credits: price, createdAt: Date.now() };
     st.update("images", (v) => [temp, ...v]);
@@ -214,15 +222,17 @@ export default function ImageStudio() {
               <Select label="Image model" value={st.imageModelId} onChange={(v) => st.set({ imageModelId: v })} options={imageModels.map((m) => ({ id: m.id, label: m.name }))} className="w-auto" />
               <ChevronR size={12} />
             </div>
-            <button type="button" onClick={() => setAspect(["Auto", ...ASPECTS.map((a) => a.id)][(["Auto", ...ASPECTS.map((a) => a.id)].indexOf(aspect) + 1) % 5])} className="h-8 px-2.5 rounded-8 bg-w5 text-14 font-semibold flex items-center gap-1.5">
-              <Expand size={14} /> {aspect}
-            </button>
+            <div className="h-8 px-2.5 rounded-8 bg-w5 flex items-center gap-1.5">
+              <Expand size={14} />
+              <Select label="Shape" value={aspect} onChange={setAspect} options={[{ id: "Auto", label: editing ? "Same shape" : "Auto" }, ...shapes]} className="w-auto" />
+            </div>
             <button type="button" onClick={() => setQuality(quality === "High" ? "Draft" : "High")} className="h-8 px-2.5 rounded-8 bg-w5 text-14 font-semibold flex items-center gap-1.5">
               <Diamond size={14} /> {quality}
             </button>
-            <button type="button" onClick={() => setRes(res === "2K" ? "4K" : res === "4K" ? "1K" : "2K")} className="h-8 px-2.5 rounded-8 bg-w5 text-14 font-semibold flex items-center gap-1.5">
-              <Diamond size={14} /> {res}
-            </button>
+            <div className="h-8 px-2.5 rounded-8 bg-w5 flex items-center gap-1.5">
+              <Diamond size={14} />
+              <Select label="Size" value={res} onChange={setRes} options={sizes} className="w-auto" />
+            </div>
             <div className="h-8 px-2 rounded-8 bg-w5 text-14 font-semibold flex items-center gap-2">
               <button type="button" aria-label="Fewer" onClick={() => setBatch(Math.max(1, batch - 1))} className="text-w50">
                 <Minus size={12} />
@@ -238,7 +248,7 @@ export default function ImageStudio() {
           <aside className="shrink-0 w-[92px] md:w-[120px] flex flex-col gap-1.5">
           <button type="submit" disabled={busy} className="btn-lime flex-1 rounded-12 text-12 font-bold flex flex-col items-center justify-center gap-1 disabled:opacity-60">
             {busy ? "WORKING…" : !st.liveRenders ? "PREVIEW" : editing ? "EDIT" : "GENERATE"}
-            <span className="flex items-center gap-1">{st.liveRenders ? <><Spark size={12} /> {price * (editing ? 1 : batch)}</> : "free"}</span>
+            <span className="flex items-center gap-1">{st.liveRenders ? <><Spark size={12} /> {price * (editing ? 1 : batch)} {unitOf(runsOn)}</> : "free"}</span>
           </button>
           </aside>
         </form>

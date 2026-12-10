@@ -6,7 +6,7 @@ import { CLAUDE_MODELS, testClaude } from "@/lib/engine";
 import { encryptSecret, maskSecret } from "@/lib/secure";
 import { addLedger, bridgeHealth, bridgeModule, claudePlatformWizard, mcpDiscover, syncBalance } from "@/lib/bridge";
 import { detectAdapter, flickCreateProject, flickProjects, flowReady, vidsReady, pixmaxCanvas, pixmaxLogin, pixmaxProjects, pixmaxStatus, syncCatalog } from "@/lib/adapters";
-import { accountsOf, addAccount, removeAccount, renameAccount, switchAccount } from "@/lib/accounts";
+import { accountsOf, addAccount, removeAccount, renameAccount, switchAccount, unitOf } from "@/lib/accounts";
 import { usePower } from "@/lib/power";
 import { MODE_LABEL } from "@/lib/platforms";
 import type { BridgeMode, Platform } from "@/lib/types";
@@ -459,7 +459,7 @@ export default function SettingsHub() {
   const ledger = useStudio((s) => s.ledger);
   const [wizard, setWizard] = useState(false);
   if (!hydrated) return <div className="h-[60vh] grid place-items-center text-w40">Loading settings…</div>;
-  const total = platforms.filter((p) => p.enabled).reduce((a, p) => a + p.balance, 0);
+  const total = platforms.filter((p) => p.enabled && unitOf(p) === "cr").reduce((a, p) => a + p.balance, 0);
   return (
     <div className="max-w-app mx-auto px-4 py-8 flex flex-col gap-6">
       <h1 className="font-display font-bold uppercase text-40 leading-[48px]">Settings</h1>

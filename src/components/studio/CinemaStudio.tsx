@@ -11,7 +11,8 @@ import { uid } from "@/lib/util";
 import Scene from "../Scene";
 import { At, Bars, Book, ChevronR, Close, Folder, Image as ImageIcon, Lock, Mic, Plus, Speaker, Spark, Wave } from "../Icons";
 import { Chip, Select, Slider } from "../ui";
-import { durationOptions, nearestRes, RefPicker, resolutionOptions, RouteSelector, ShotCard, usePrice, Vault, type PickedRef } from "./shared";
+import { unitOf } from "@/lib/accounts";
+import { durationOptions, nearestRes, RefPicker, resolutionOptions, RouteSelector, ShotCard, usePrice, useRunsOn, Vault, type PickedRef } from "./shared";
 import { nearest } from "@/lib/adapters";
 import Preflight from "./Preflight";
 import { useHydrated } from "../Hydrate";
@@ -102,6 +103,7 @@ export default function CinemaStudio() {
   const longest = Math.max(30, model.maxDuration || 0);
   const total = Math.min(longest, s.duration + extend.back + extend.fwd);
   const est = usePrice(model, total, s.resolution);
+  const estUnit = unitOf(useRunsOn(model, total, s.resolution));
   const prevShot = st.shots.find((x) => x.id === st.firstFrame);
   const firstRef = st.vault.find((r) => r.id === st.firstFrame);
   const endRef = st.vault.find((r) => r.id === st.endFrame);
@@ -482,7 +484,7 @@ export default function CinemaStudio() {
           <Mic size={14} /> Controls
         </button>
         <button onClick={generate} className="btn-lime flex-1 h-12 rounded-12 text-16 font-semibold">
-          {st.liveRenders ? `Generate · ${est} cr` : "Preview · free"}
+          {st.liveRenders ? `Generate · ${est} ${estUnit}` : "Preview · free"}
         </button>
       </div>
       <Preflight

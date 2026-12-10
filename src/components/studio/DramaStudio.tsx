@@ -14,7 +14,8 @@ import type { CastMember, Clip, Episode, Scene, ShotPlan, Shot } from "@/lib/typ
 import { uid } from "@/lib/util";
 import { Select } from "../ui";
 import Timeline from "./Timeline";
-import { LiveToggle, PayWith, durationOptions, nearestRes, resolutionOptions, usePrice } from "./shared";
+import { LiveToggle, PayWith, durationOptions, nearestRes, resolutionOptions, usePrice, useRunsOn } from "./shared";
+import { unitOf } from "@/lib/accounts";
 import { nearest } from "@/lib/adapters";
 import { useHydrated } from "../Hydrate";
 
@@ -160,6 +161,7 @@ export default function DramaStudio() {
   const avgDur = allShots.length ? Math.round(allShots.reduce((a, s) => a + s.duration, 0) / allShots.length) : 5;
   const shotPrice = usePrice(model, avgDur, st.settings.resolution);
   const portraitPrice = usePrice(imgModel, 0, "1K");
+  const shotUnit = unitOf(useRunsOn(model, avgDur, st.settings.resolution));
   const todoShots = allShots.filter((s) => !s.videoUrl);
   const lines = (ep?.scenes || []).flatMap((sc) => sc.dialogue);
   const todoLines = lines.filter((l) => !l.voiceUrl);
@@ -538,7 +540,7 @@ export default function DramaStudio() {
                     <textarea aria-label="Look" value={c.face} onChange={(e) => patchCast(c.id, { face: e.target.value })} placeholder="Looks: age, skin tone, hair, features, e.g. late 20s, dark skin, short natural hair, warm brown eyes" className="h-16 rounded-8 bg-black/20 p-2 text-12 outline-none resize-y" />
                     <input aria-label="Outfit" value={outfitOf(c)} onChange={(e) => patchCast(c.id, wear(c, e.target.value))} placeholder="Outfit, e.g. kente-print blouse, gold hoops" className="h-8 rounded-8 bg-black/20 px-2 text-12 outline-none" />
                     <button disabled={!!busy || (st.liveRenders && !portraitBy)} onClick={() => (st.liveRenders ? makePortrait(c) : st.set({ liveRenders: true }))} className="h-9 rounded-8 bg-white text-dark text-12 font-bold disabled:opacity-50">
-                      {making === c.id ? "Working…" : st.liveRenders ? `${c.portraitUrl ? "New portrait" : "Make portrait"} · ~${portraitPrice} cr` : "Switch Live on to make it"}
+                      {making === c.id ? "Working…" : st.liveRenders ? `${c.portraitUrl ? "New portrait" : "Make portrait"} · ~${portraitPrice} ${unitOf(portraitBy)}` : "Switch Live on to make it"}
                     </button>
                     {castErr[c.id] && <p className="text-12 text-[#ff5c9a]">{castErr[c.id]}</p>}
                     <label className="flex items-center gap-2 text-12">
@@ -611,7 +613,7 @@ export default function DramaStudio() {
                         })}
                       </div>
                       <div className="flex items-center gap-1">
-                        <button disabled={!!busy} onClick={async () => (setBusy("Shooting this shot…"), await shootOne(sc, sp), setBusy(""))} className="h-7 px-2 rounded-6 bg-w10 text-[11px] font-semibold disabled:opacity-50">{sp.videoUrl ? "Reshoot" : "Shoot"} · {st.liveRenders ? `${shotPrice} cr` : "Live off"}</button>
+                        <button disabled={!!busy} onClick={async () => (setBusy("Shooting this shot…"), await shootOne(sc, sp), setBusy(""))} className="h-7 px-2 rounded-6 bg-w10 text-[11px] font-semibold disabled:opacity-50">{sp.videoUrl ? "Reshoot" : "Shoot"} · {st.liveRenders ? `${shotPrice} ${shotUnit}` : "Live off"}</button>
                         {sp.error && <span className="text-[10px] text-[#ff5c9a] truncate" title={sp.error}>{sp.error}</span>}
                         <button aria-label="Remove shot" onClick={() => setScene(sc.id, { shots: sc.shots.filter((x) => x.id !== sp.id) })} className="ml-auto text-w40 hover:text-white text-12">✕</button>
                       </div>
@@ -664,7 +666,7 @@ export default function DramaStudio() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <button disabled={!!busy || !todoShots.length} onClick={shootAll} className="h-11 px-5 rounded-12 bg-lime text-dark font-bold disabled:opacity-40">
-                  {todoShots.length ? `Shoot ${todoShots.length} shot${todoShots.length > 1 ? "s" : ""} · ${st.liveRenders ? `~${todoShots.length * shotPrice} cr` : "Live off"}` : "All shots done ✓"}
+                  {todoShots.length ? `Shoot ${todoShots.length} shot${todoShots.length > 1 ? "s" : ""} · ${st.liveRenders ? `~${todoShots.length * shotPrice} ${shotUnit}` : "Live off"}` : "All shots done ✓"}
                 </button>
                 <button disabled={!!busy || !todoLines.length} onClick={recordAll} className="h-11 px-5 rounded-12 bg-white text-dark font-bold disabled:opacity-40">
                   {todoLines.length ? `Record ${todoLines.length} line${todoLines.length > 1 ? "s" : ""} · ${voiceQ === null ? "…" : `~${voiceQ} cr`}` : "All lines recorded ✓"}
