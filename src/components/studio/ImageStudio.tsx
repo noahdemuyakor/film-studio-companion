@@ -12,6 +12,15 @@ import { Select } from "../ui";
 import { PayWith, RefPicker, ShotCard, usePrice, type PickedRef } from "./shared";
 import { useHydrated } from "../Hydrate";
 
+/** the offered shape nearest to the picture's own, so an edit keeps its frame */
+const shapeOf = (url: string) =>
+  new Promise<string>((ok) => {
+    const i = new Image();
+    i.onload = () => ok(["1:1", "3:4", "4:3", "9:16", "16:9"].map((a) => [a, Math.abs(Math.log(i.naturalWidth / i.naturalHeight / (Number(a.split(":")[0]) / Number(a.split(":")[1]))))] as const).sort((x, y) => x[1] - y[1])[0][0]);
+    i.onerror = () => ok("1:1");
+    i.src = url;
+  });
+
 export default function ImageStudio() {
   const st = useStudio();
   const hydrated = useHydrated();
@@ -35,7 +44,47 @@ export default function ImageStudio() {
     if (!st.castIds.includes(c.id)) st.set({ castIds: [...st.castIds, c.id] });
     setMentionOpen(false);
   };
+  /* ---- edit mode: the first picture is changed as told, like in Gemini and Flow ---- */
+  const [editing, setEditing] = useState(false);
+  const startEdit = (pic?: PickedRef) => {
+    setEditing(true);
+    setHint("");
+    if (pic) setRefs([pic]);
+    setAspect("Auto");
+    if (!/nano-banana/.test(st.imageModelId) || st.imageModelId === "nano-banana-pro") {
+      const best = imageModels.find((m) => m.id === "nano-banana-3") || imageModels.find((m) => /nano-banana/.test(m.id));
+      if (best) st.set({ imageModelId: best.id });
+    }
+    document.querySelector<HTMLTextAreaElement>('[aria-label="Image prompt"]')?.focus();
+  };
+  /** a platform can use its own picture directly */
+  const nativeOf = (id: string) => {
+    const x = useStudio.getState().images.find((s) => s.id === id);
+    return x?.nativeId && x.platformId ? { native: { platformId: x.platformId, id: x.nativeId } } : {};
+  };
+  const applyEdit = async () => {
+    const pic = refs[0];
+    if (!pic) return setHint("Add the picture to change first: press Reference, or Edit on one of your images.");
+    if (!text.trim()) return setHint("Say what to change.");
+    setHint("");
+    setBusy(true);
+    const settings = { ...st.settings, aspect: aspect === "Auto" ? await shapeOf(pic.url) : aspect, resolution: res, duration: 0 };
+    const title = `Edit of ${pic.name || "picture"}`.replace(/^(Edit of )+/, "Edit of ").slice(0, 60);
+    const temp: Shot = { id: uid("tmp"), title, prompt: text, compiled: "", continuity: "", modelId: model.id, settings, refIds: [], castIds: [], extendBack: 0, extendForward: 0, status: "rendering", seed: 0, credits: price, createdAt: Date.now() };
+    st.update("images", (v) => [temp, ...v]);
+    const prompt = `Edit the ${refs.length > 1 ? "first attached picture (the others are references for the change)" : "attached picture"}: ${text.trim().replace(/[.\s]+$/, "")}. Keep everything else exactly as it is: the same people and faces, pose, framing, background, light and colours, except where this change needs it.`;
+    const shot = await produceShot({ title, prompt, model, settings, cast: [], refs: [], routeMode: st.routeMode, lockId: st.lockPlatform, fast: true, media: refs.map((r, i) => ({ role: "ref" as const, url: r.url, must: i === 0, ...nativeOf(r.id) })) });
+    useStudio.getState().update("images", (v) => v.map((x) => (x.id === temp.id ? { ...shot, title } : x)));
+    if (shot.resultUrl && !shot.simulated) {
+      // carry on from the result, so changes can be asked for one after another
+      setRefs([{ id: shot.id, url: shot.resultUrl, name: title }]);
+      setText("");
+      setHint("");
+    } else setHint(shot.error || (shot.simulated ? "Live is off, so nothing was changed. Switch Live on to edit for real." : "No picture came back."));
+    setBusy(false);
+  };
   const generate = async () => {
+    if (editing) return applyEdit();
     if (!text.trim()) {
       setHint("Describe the image first.");
       return;
@@ -102,7 +151,7 @@ export default function ImageStudio() {
       {hasImages ? (
         <div className={`max-w-app mx-auto mt-6 grid gap-3 ${large ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"}`}>
           {st.images.map((img) => (
-            <ShotCard key={img.id} shot={img} onDelete={() => st.update("images", (v) => v.filter((x) => x.id !== img.id))} />
+            <ShotCard key={img.id} shot={img} onEdit={busy ? undefined : () => startEdit({ id: img.id, url: img.resultUrl!, name: img.title })} onDelete={() => st.update("images", (v) => v.filter((x) => x.id !== img.id))} />
           ))}
         </div>
       ) : (
@@ -131,9 +180,12 @@ export default function ImageStudio() {
           <textarea aria-label="Image prompt" value={text} onChange={(e) => {
             setText(e.target.value);
             if (hint) setHint("");
-          }} placeholder="Describe the scene you imagine" className="w-full h-10 bg-transparent resize-none outline-none text-14 px-1.5 pt-1 placeholder:text-w50" />
+          }} placeholder={editing ? "What should change? e.g. make the shirt red, put her in a market at sunset" : "Describe the scene you imagine"} className="w-full h-10 bg-transparent resize-none outline-none text-14 px-1.5 pt-1 placeholder:text-w50" />
           {hint && <p className="text-12 text-[#ff5c9a] px-1.5">{hint}</p>}
           <div className="flex items-center gap-1.5 flex-wrap">
+            <button type="button" aria-pressed={editing} onClick={() => (editing ? (setEditing(false), setRefs([]), setHint("")) : startEdit())} title="Change a picture by saying what you want" className={`h-8 px-2.5 rounded-8 text-14 font-semibold ${editing ? "bg-white text-dark" : "bg-w5"}`}>
+              {editing ? "Editing ✕" : "Edit a picture"}
+            </button>
             <RefPicker refs={refs} onChange={setRefs} imagesOnly />
             <div className="relative">
               <button type="button" aria-label="Mention a cast member" title="Add a cast member to the prompt" aria-expanded={mentionOpen} onClick={() => setMentionOpen(!mentionOpen)} className="w-8 h-8 rounded-8 bg-w5 grid place-items-center">
@@ -185,8 +237,8 @@ export default function ImageStudio() {
           </div>
           <aside className="shrink-0 w-[92px] md:w-[120px] flex flex-col gap-1.5">
           <button type="submit" disabled={busy} className="btn-lime flex-1 rounded-12 text-12 font-bold flex flex-col items-center justify-center gap-1 disabled:opacity-60">
-            {busy ? "WORKING…" : st.liveRenders ? "GENERATE" : "PREVIEW"}
-            <span className="flex items-center gap-1">{st.liveRenders ? <><Spark size={12} /> {price * batch}</> : "free"}</span>
+            {busy ? "WORKING…" : !st.liveRenders ? "PREVIEW" : editing ? "EDIT" : "GENERATE"}
+            <span className="flex items-center gap-1">{st.liveRenders ? <><Spark size={12} /> {price * (editing ? 1 : batch)}</> : "free"}</span>
           </button>
           </aside>
         </form>

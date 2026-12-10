@@ -167,6 +167,7 @@ export interface Shot {
 
 /** an image passed into a render: the first frame of a video, or a reference */
 export interface MediaInput {
+  must?: boolean; // the picture being edited: without it nothing may be rendered or paid
   role: "first" | "ref";
   url?: string;
   native?: { platformId: string; id: string };

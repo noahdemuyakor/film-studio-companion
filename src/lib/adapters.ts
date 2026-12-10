@@ -463,6 +463,7 @@ async function flick(pf: Platform, model: string, req: RenderRequest, onLine: Li
   const onFlick = (m: MediaInput) => (m.native?.platformId === pf.id ? m.native.id : undefined);
   const refs = (req.media || []).filter((m) => m.role === "ref").map(onFlick).filter(Boolean) as string[];
   const skipped = (req.media || []).filter((m) => !onFlick(m)).length;
+  if ((req.media || []).some((m) => m.must && !onFlick(m))) throw new Error("Flick can only edit pictures made on Flick. Nothing was spent: choose Google Flow (free) or another platform under Pay with.");
   if (skipped) onLine(`Flick can only use images made on Flick as references: ${skipped} other image${skipped === 1 ? "" : "s"} left out.`);
   const first = (req.media || []).filter((m) => m.role === "first").map(onFlick).find(Boolean);
   let job: string;
@@ -518,6 +519,7 @@ async function openart(pf: Platform, model: string, mode: string, req: RenderReq
     const want = req.kind === "image" ? ["image2image"] : refs.some((m) => m.role === "first") ? ["image2video", "element2video"] : ["element2video", "image2video"];
     const hit = want.find((w) => modes.includes(w));
     if (hit) mode = hit;
+    else if (refs.some((m) => m.must)) throw new Error("This model can't edit pictures on OpenArt. Nothing was spent: choose Nano Banana 3.");
     else onLine(`OpenArt's ${model} has no image-input mode: rendering from the prompt only.`);
   }
   const key = `${model}|${mode}`;
@@ -706,7 +708,7 @@ async function vids(pf: Platform, req: RenderRequest, onLine: Line): Promise<str
   const refs = (req.media || []).filter(usable);
   let args: Record<string, unknown>;
   if (req.kind === "image") {
-    if (refs.length) onLine("Google Vids makes pictures from words only, so the references are left out.");
+    if (refs.length) throw new Error("Google Vids makes pictures from words only: it can't edit or follow a picture. Choose Nano Banana 3 for that.");
     args = { video, prompt: `${req.prompt} ${req.aspect} picture.`, insert: false, project: "FilmStudioCompanion" };
   } else {
     const first = refs.find((m) => m.role === "first");
@@ -971,6 +973,7 @@ async function pixverse(pf: Platform, model: string, mode: string, req: RenderRe
     const local = !!m.url && !/^https:/.test(m.url) && m.native?.platformId !== pf.id;
     const r = await pvReference(pf, m, onLine);
     if (r) refs.push({ ...r, role: m.role, video: r.type === "video" || isVideoUrl(m.url || "") });
+    else if (m.must) throw new Error("PixVerse can only edit its own pictures or ones at a public web link. Nothing was spent: choose Google Flow (free) or another platform under Pay with.");
     else if (local) skipped++;
   }
   if (skipped)
@@ -983,6 +986,7 @@ async function pixverse(pf: Platform, model: string, mode: string, req: RenderRe
   if (kind === "image") {
     const max = Number(mode.split(":")[1] || 0);
     const imgs = refs.filter((r) => !r.video).slice(0, max);
+    if (!imgs.length && media.some((m) => m.must)) throw new Error("This model can't edit pictures on PixVerse. Nothing was spent: choose Nano Banana 3.");
     if (imgs.length) args.images = imgs.map(({ type, id }) => ({ type, id }));
   } else {
     args.duration = Math.round(req.duration || 5);

@@ -41,7 +41,7 @@ const SHOOTABLE = `HOW TO WRITE SO AI VIDEO SHOOTS IT RIGHT
 - Violence is one motion: a slap, a shove, a thrown object. No fights, chases or blood.
 - Avoid eating in detail, mirrors, darkness, rain on faces, fire or water as the key event, fine handwork, changing clothes, children or animals as key actors.
 FORMAT: plain text, exactly this shape, no bold, no lists, no comments before or after:
-SERIES TITLE
+<THE SERIES NAME>
 EPISODE 1
 Vertical 9:16. About 60 seconds. One place. <style>. <country>.
 No establishing shot. The episode opens on: <the event>.

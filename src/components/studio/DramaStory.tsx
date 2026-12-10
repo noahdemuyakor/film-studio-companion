@@ -224,7 +224,7 @@ export default function DramaStory({ ep, busy, setBusy, setMsg, newProject, open
           {([["goal", "The goal"], ["who", "Who is who"]] as const).map(([k, label]) => (
             <label key={k} className="flex flex-col gap-1 text-12">
               <span className="text-w50">{label}</span>
-              <textarea value={season[k]} onChange={(e) => editSeason({ [k]: e.target.value })} rows={2} className="rounded-8 bg-black/20 p-2 text-13 outline-none resize-y" />
+              <textarea value={season[k]} onChange={(e) => editSeason({ [k]: e.target.value })} rows={3} className="rounded-8 bg-black/20 p-2 text-13 outline-none resize-y" />
             </label>
           ))}
           {settings}
@@ -242,7 +242,7 @@ export default function DramaStory({ ep, busy, setBusy, setMsg, newProject, open
                     {done && done.id === ep.id && <button disabled={!!busy} onClick={() => rewrite(no)} className={pill(false)}>Write it again</button>}
                     {no === next && <button disabled={!!busy} onClick={() => write(no)} className="h-8 px-3 rounded-8 bg-lime text-dark text-12 font-bold disabled:opacity-40">Write episode {no} (free)</button>}
                   </div>
-                  <textarea aria-label={`Episode ${no} story`} value={p.story} onChange={(e) => edit({ story: e.target.value })} rows={3} className="rounded-8 bg-black/20 p-2 text-13 leading-5 text-w80 outline-none resize-y" />
+                  <textarea aria-label={`Episode ${no} story`} value={p.story} onChange={(e) => edit({ story: e.target.value })} rows={5} className="rounded-8 bg-black/20 p-2 text-13 leading-5 text-w80 outline-none resize-y" />
                 </li>
               );
             })}

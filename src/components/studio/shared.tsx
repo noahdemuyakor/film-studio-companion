@@ -58,7 +58,7 @@ export function Preview({ shot, className = "" }: { shot: Shot; className?: stri
   );
 }
 
-export function ShotCard({ shot, onRerun, onChain, onTimeline, onDelete }: { shot: Shot; onRerun?: () => void; onChain?: () => void; onTimeline?: () => void; onDelete?: () => void }) {
+export function ShotCard({ shot, onRerun, onChain, onTimeline, onDelete, onEdit }: { shot: Shot; onEdit?: () => void; onRerun?: () => void; onChain?: () => void; onTimeline?: () => void; onDelete?: () => void }) {
   const models = useStudio((s) => s.models);
   const platforms = useStudio((s) => s.platforms);
   const m = modelById(models, shot.modelId);
@@ -82,6 +82,9 @@ export function ShotCard({ shot, onRerun, onChain, onTimeline, onDelete }: { sho
       )}
       {open && shot.continuity && <p className="px-1 text-10 text-w40 leading-4">Continuity: {shot.continuity}</p>}
       <div className="flex items-center gap-1 text-12 font-semibold px-1 pb-1">
+        {onEdit && shot.resultUrl && !shot.simulated && (
+          <button onClick={onEdit} title="Say what to change in this picture" className="h-7 px-2.5 rounded-6 bg-w10 hover:bg-w20">Edit</button>
+        )}
         {onRerun && (
           <button onClick={onRerun} className="flex items-center gap-1 h-7 px-2 rounded-6 hover:bg-w10">
             <Rerun size={12} /> Rerun
