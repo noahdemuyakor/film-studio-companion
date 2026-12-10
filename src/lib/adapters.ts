@@ -659,6 +659,19 @@ async function flow(pf: Platform, model: string, req: RenderRequest, onLine: Lin
     else scene.reference_images = await Promise.all(refs.filter((m) => m !== first).slice(0, 3).map(async (m) => (await refFile(m.url!)).path));
   }
   onLine(`Google Flow: ${model}`);
+  try {
+    return await flowJob(pf, scene, onLine);
+  } catch (e) {
+    // a connector that is still running its old code can't work Flow's new shape menu. It stops before anything is made
+    // or charged, so ask again and let the prompt and Flow's current setting decide the shape.
+    if (req.kind !== "image" || !scene.aspect_ratio || !/has no "[\d:]+" option/.test(String(e))) throw e;
+    onLine("Google Flow: trying again with the shape set in Flow…");
+    const { aspect_ratio, ...rest } = scene;
+    return await flowJob(pf, { ...rest, prompt: `${req.prompt} ${aspect_ratio} picture.` }, onLine);
+  }
+}
+
+async function flowJob(pf: Platform, scene: Record<string, unknown>, onLine: Line): Promise<string> {
   const g = await call(pf, "flow_generate", { project: "FilmStudioCompanion", scenes: [scene] });
   const gj = parse<{ jobs?: { job_id?: string; id?: string }[]; job_ids?: string[]; task_id?: string }>(g);
   const job = gj?.jobs?.[0]?.job_id || gj?.jobs?.[0]?.id || gj?.job_ids?.[0] || gj?.task_id;
