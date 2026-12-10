@@ -1,7 +1,7 @@
 "use client";
 import NextLink from "next/link";
 import { useState } from "react";
-import { modelById, useStudio } from "@/lib/store";
+import { modelById, useStudio, usableModels } from "@/lib/store";
 import { APERTURES, ASPECTS, CAMERAS, FOCALS, GENRES, LENSES, LIGHTING, MOVES, tempoLabel } from "@/lib/presets";
 import { produceShot } from "@/lib/router";
 import { compilePrompt, continuity } from "@/lib/engine";
@@ -97,9 +97,10 @@ export default function CinemaStudio() {
 
   const s = st.settings;
   const model = modelById(st.models, st.modelId);
-  const videoModels = st.models.filter((m) => m.kind === "video" && m.enabled);
+  const videoModels = usableModels(st.models, st.platforms, "video");
   const setS = (p: Partial<CinemaSettings>) => st.set({ settings: { ...s, ...p } });
-  const total = Math.min(30, s.duration + extend.back + extend.fwd);
+  const longest = Math.max(30, model.maxDuration || 0);
+  const total = Math.min(longest, s.duration + extend.back + extend.fwd);
   const est = usePrice(model, total, s.resolution);
   const prevShot = st.shots.find((x) => x.id === st.firstFrame);
   const firstRef = st.vault.find((r) => r.id === st.firstFrame);
@@ -178,7 +179,7 @@ export default function CinemaStudio() {
       const end = clips.filter((c) => c.track === "video").reduce((a, c) => Math.max(a, c.start + c.duration), 0);
       return [
         ...clips,
-        { id: uid("clip"), track: "video", start: end, duration: Math.min(30, shot.settings.duration + shot.extendBack + shot.extendForward), label: shot.title, shotId: shot.id, seed: shot.seed, transition: "cut", subtitle: shot.prompt.split(/[.!?]/)[0], url: shot.resultUrl },
+        { id: uid("clip"), track: "video", start: end, duration: Math.min(60, shot.settings.duration + shot.extendBack + shot.extendForward), label: shot.title, shotId: shot.id, seed: shot.seed, transition: "cut", subtitle: shot.prompt.split(/[.!?]/)[0], url: shot.resultUrl },
       ];
     });
   };
@@ -245,8 +246,8 @@ export default function CinemaStudio() {
               </div>
             ) : (
               <div className="shrink-0 rounded-12 bg-w5 p-3 flex flex-col gap-3">
-                <Slider label="Extend backward" min={0} max={Math.max(0, 30 - s.duration - extend.fwd)} value={extend.back} onChange={(v) => setExtend({ ...extend, back: v })} display={`${extend.back}s`} />
-                <Slider label="Extend forward" min={0} max={Math.max(0, 30 - s.duration - extend.back)} value={extend.fwd} onChange={(v) => setExtend({ ...extend, fwd: v })} display={`${extend.fwd}s`} />
+                <Slider label="Extend backward" min={0} max={Math.max(0, longest - s.duration - extend.fwd)} value={extend.back} onChange={(v) => setExtend({ ...extend, back: v })} display={`${extend.back}s`} />
+                <Slider label="Extend forward" min={0} max={Math.max(0, longest - s.duration - extend.back)} value={extend.fwd} onChange={(v) => setExtend({ ...extend, fwd: v })} display={`${extend.fwd}s`} />
                 <p className="text-12 text-w50">Scene length: {total}s of 30s max</p>
               </div>
             )}

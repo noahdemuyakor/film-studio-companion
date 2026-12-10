@@ -1,7 +1,7 @@
 "use client";
 import NextLink from "next/link";
 import { useState } from "react";
-import { modelById, useStudio } from "@/lib/store";
+import { modelById, useStudio, usableModels } from "@/lib/store";
 import { produceShot } from "@/lib/router";
 import { ASPECTS } from "@/lib/presets";
 import type { Shot } from "@/lib/types";
@@ -23,7 +23,7 @@ export default function ImageStudio() {
   const [banner, setBanner] = useState(true);
   const [busy, setBusy] = useState(false);
   const [refs, setRefs] = useState<PickedRef[]>([]);
-  const imageModels = st.models.filter((m) => m.kind === "image" && m.enabled);
+  const imageModels = usableModels(st.models, st.platforms, "image");
   const model = modelById(st.models, st.imageModelId);
   const price = usePrice(model, 0, res);
 

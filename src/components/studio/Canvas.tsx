@@ -26,7 +26,7 @@ import {
   type NodeChangeset,
   type NodeProps,
 } from "@xyflow/react";
-import { modelById, useStudio } from "@/lib/store";
+import { modelById, useStudio, usableModels } from "@/lib/store";
 import { breakdownScript, callClaude, claudeSource } from "@/lib/engine";
 import { estimateCost, produceShot } from "@/lib/router";
 import { bridgeHeaders } from "@/lib/bridge";
@@ -251,7 +251,7 @@ function MediaNode({ id, data, selected }: NodeProps) {
   const upload = data.upload as { url: string; name: string; type: string } | undefined;
   const url = upload?.url || shot?.resultUrl;
   const busy = shot?.status === "compiling" || shot?.status === "rendering";
-  const models = st.models.filter((m) => m.enabled && m.kind === (kind === "voice" ? "audio" : kind));
+  const models = usableModels(st.models, st.platforms, kind === "voice" ? "audio" : kind);
   const model: ModelDef | undefined = models.find((m) => m.id === data.modelId) || models.find((m) => m.id === (kind === "image" ? st.imageModelId : st.modelId)) || models[0];
   const aspect = String(data.aspect || (kind === "image" ? "1:1" : "16:9"));
   const resOpts = model ? resolutionOptions(model) : [];
@@ -684,7 +684,7 @@ function LegacyShotNode(props: NodeProps) {
 
 function CompareNode({ id, data }: NodeProps) {
   const st = useStudio();
-  const video = st.models.filter((m) => m.enabled && m.kind === "video");
+  const video = usableModels(st.models, st.platforms, "video");
   const ids = ((data.modelIds as string[]) || []).filter((m) => video.some((v) => v.id === m)).slice(0, 4);
   const results = (data.results as Record<string, Shot>) || {};
   const run = async () => {

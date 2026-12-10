@@ -134,13 +134,36 @@ function creditsFrom(v: unknown, kind: ModelKind): number {
   return /\/\s*s\b/.test(s) && kind === "video" ? Math.round(n * 5) : Math.round(n);
 }
 
+/**
+ * One name per model, whatever a platform calls it, so a model appears once and any platform that has it can run it
+ * ("Gemini Nano Banana 3", "Happy Wan", "Seedream v5 Pro", "Wan 3").
+ */
+export function canonName(name: string, kind: ModelKind): string {
+  let n = name
+    .replace(/_/g, " ")
+    .trim()
+    .replace(/^(google|gemini|bytedance)\s+(?=nano banana|seedream|omni)/i, "")
+    .replace(/^happy ?wan/i, "HappyWan")
+    .replace(/^happy ?horse/i, "HappyHorse")
+    .replace(/^omni flash (\d\.\d)$/i, "Omni $1 Flash")
+    .replace(/^(seedream|kling) v(?=\d)/i, "$1 ")
+    .replace(/^(seedream|kling|wan) (\d)(?= |$)/i, "$1 $2.0")
+    .replace(/^gpt image 2\.0$/i, "GPT Image 2")
+    .replace(/^gpt image (2\.[56])$/i, "GPT Image $1 Sunburst") // Flick's plain 2.5 and 2.6 are the Sunburst models
+    .replace(/^minimax h3 fast$/i, "MiniMax H3 Max Turbo") // Flick's name for it
+    .replace(/^gpt /i, "GPT ")
+    .replace(/^minimax/i, "MiniMax");
+  if (kind === "image") n = n.replace(/^kling (\d\.\d)$/i, "Kling Image $1");
+  return n.replace(new RegExp(`^flux ([\\d.]+) ${kind}$`, "i"), "FLUX $1").replace(/^flux 3\.0$/i, "FLUX 3");
+}
+
 const FLOW_MODELS: CatalogEntry[] = [
+  { native: "Nano Banana 3", name: "Nano Banana 3", kind: "image", credits: 0 },
   { native: "Nano Banana 2.1", name: "Nano Banana 2.1", kind: "image", credits: 0 },
   { native: "Nano Banana Pro", name: "Nano Banana Pro", kind: "image", credits: 0 },
-  { native: "Omni 1.1 Flash", name: "Omni 1.1 Flash", kind: "video", credits: 7, durations: [4, 6, 8, 10], resolutions: ["360p", "720p"] },
+  // Omni 1.1 Flash and Veo 3.1 Fast and Quality left Flow on 7 December 2026
+  { native: "Omni 1.2 Flash", name: "Omni 1.2 Flash", kind: "video", credits: 15, durations: range(3, 15), resolutions: ["360p", "720p"], baseRes: "720p" },
   { native: "Veo 3.1 - Lite", name: "Veo 3.1 Lite", kind: "video", credits: 10, durations: [8] },
-  { native: "Veo 3.1 - Fast", name: "Veo 3.1 Fast", kind: "video", credits: 20, durations: [8] },
-  { native: "Veo 3.1 - Quality", name: "Veo 3.1", kind: "video", credits: 100, durations: [8] },
 ];
 
 export async function catalog(pf: Platform, adapter: AdapterId): Promise<CatalogEntry[]> {
@@ -197,13 +220,20 @@ export async function catalog(pf: Platform, adapter: AdapterId): Promise<Catalog
   if (adapter === "pixverse") return pixverseCatalog(pf);
   // ImagineArt lists its models inside the generate tools' descriptions; it publishes no prices, so estimates are used
   const out: CatalogEntry[] = [];
-  const lengths = durationTable(pf.tools.find((t) => t.name === "generate_video")?.description || "");
-  const vres = resolutionTable(pf.tools.find((t) => t.name === "generate_video")?.description || "");
-  const ires = resolutionTable(pf.tools.find((t) => t.name === "generate_image")?.description || "");
-  for (const [tool, kind, est] of [["generate_image", "image", 10], ["generate_video", "video", 60]] as const) {
+  // (its list_options tool gives the same text without the risk of it being cut off)
+  const text = async (tool: string, kind: string) => {
     const d = pf.tools.find((t) => t.name === tool)?.description || "";
+    if (!pf.tools.some((t) => t.name === "list_options")) return d;
+    const l = await call(pf, "list_options", { kind }).catch(() => "");
+    return /one of:/.test(l) ? l : d;
+  };
+  const [itext, vtext] = await Promise.all([text("generate_image", "image_model"), text("generate_video", "video_model")]);
+  const lengths = durationTable(vtext);
+  const vres = resolutionTable(vtext);
+  const ires = resolutionTable(itext);
+  for (const [d, kind, est] of [[itext, "image", 10], [vtext, "video", 60]] as const) {
     const list = d.match(/model \(optional\)[^\n]*?one of:([\s\S]*?)\.\s*\n/i)?.[1] || d.match(/model[^\n]*one of:([\s\S]*?)\n/i)?.[1] || "";
-    [...list.matchAll(/"([a-zA-Z0-9.\-_]+)"/g)].forEach(([, id]) => {
+    new Set([...list.matchAll(/"([a-zA-Z0-9.\-_]+)"/g)].map((m) => m[1])).forEach((id) => {
       if (/edit$|kontext/.test(id)) return; // edit-only models need a source image
       out.push({ native: id, name: id.replace(/-/g, " ").replace(/\b([a-z])/g, (c) => c.toUpperCase()).replace(/V(\d)/g, "v$1"), kind, credits: est, durations: kind === "video" ? lengths[id] : undefined, resolutions: (kind === "video" ? vres : ires)[id] });
     });
@@ -238,16 +268,37 @@ function platformModel(id: string, e: CatalogEntry, pf: Platform): ModelDef {
   };
 }
 
+/** A model listed under an old name moves to its proper one, and whatever was set to the old one follows. */
+function followRenames(renamed: Record<string, string>) {
+  const st = useStudio.getState();
+  const gone = Object.entries(renamed).filter(([old]) => !st.platforms.some((p) => p.models[old] !== undefined) && st.models.some((m) => m.id === old && m.notes === "platform"));
+  if (!gone.length) return;
+  const keys = ["modelId", "imageModelId", "shots", "images", "episodes", "topicProjects", "autopilots", "nodes"] as const;
+  const patch: Record<string, unknown> = {};
+  keys.forEach((k) => {
+    const was = JSON.stringify({ [k]: st[k] });
+    const now = gone.reduce((t, [old, id]) => t.replaceAll(`odelId":"${old}"`, `odelId":"${id}"`), was);
+    if (now !== was) patch[k] = JSON.parse(now)[k];
+  });
+  st.set({ ...patch, models: st.models.filter((m) => !gone.some(([old]) => old === m.id)) });
+}
+
 /** Pulls the platform's models into the studio's list and records its real prices. Returns how many it offers. */
 export async function syncCatalog(pf: Platform): Promise<number> {
   const adapter = detectAdapter(pf);
   if (!adapter) return 0;
   const entries = await catalog(pf, adapter);
+  if (!entries.length) return 0; // nothing readable came back: keep the list we have
   const st = useStudio.getState();
+  const before = Object.entries(st.platforms.find((q) => q.id === pf.id)?.nativeModels || {});
+  const renamed: Record<string, string> = {};
   const models = [...st.models];
   const prices: Record<string, number> = {};
   const native: NonNullable<Platform["nativeModels"]> = {};
-  entries.forEach((e) => {
+  entries.forEach((raw) => {
+    const clean = canonName(raw.name, raw.kind);
+    const taken = entries.some((x) => x !== raw && x.kind === raw.kind && slug(x.name) === slug(clean));
+    const e = taken ? raw : { ...raw, name: clean };
     const key = slug(e.name);
     let m = models.find((x) => x.kind === e.kind && (x.id === key || slug(x.name) === key));
     if (!m) {
@@ -268,13 +319,21 @@ export async function syncCatalog(pf: Platform): Promise<number> {
       m = { ...m, resolutions: all };
       models[models.findIndex((x) => x.id === m!.id)] = m;
     }
+    if (m.notes === "platform" && m.name !== e.name) {
+      m = { ...m, name: e.name };
+      models[models.findIndex((x) => x.id === m!.id)] = m;
+    }
+    before.forEach(([old, n]) => {
+      if (n.id === e.native && n.kind === e.kind && old !== m!.id) renamed[old] = m!.id;
+    });
     prices[m.id] = e.credits;
     // the listed price's resolution: given by the platform, else its cheapest (Flick lists "from" prices) or its first
     const baseRes = e.baseRes || (e.resolutions?.length ? (pf.adapter === "pixverse" || detectAdapter(pf) === "pixverse" ? pickRes("720p", e.resolutions) : uniqRes(e.resolutions)[0]) : undefined);
     native[m.id] = { id: e.native, mode: e.mode, kind: e.kind, durations: e.durations, resolutions: e.resolutions, baseRes, resNative: e.resNative };
   });
   st.set({ models });
-  st.update("platforms", (v) => v.map((q) => (q.id === pf.id ? { ...q, adapter, models: prices, nativeModels: native } : q)));
+  st.update("platforms", (v) => v.map((q) => (q.id === pf.id ? { ...q, adapter, models: prices, nativeModels: native, catalogAt: Date.now() } : q)));
+  followRenames(renamed);
   return entries.length;
 }
 
@@ -543,7 +602,7 @@ async function flow(pf: Platform, model: string, req: RenderRequest, onLine: Lin
   if (req.kind === "video") {
     scene.aspect_ratio = req.aspect === "9:16" ? "9:16" : "16:9";
     if (/omni/i.test(model)) {
-      scene.duration = [4, 6, 8, 10].reduce((a, b) => (Math.abs(b - req.duration) < Math.abs(a - req.duration) ? b : a));
+      scene.duration = Math.min(15, Math.max(3, Math.round(req.duration || 5)));
       if (req.resolution) scene.resolution = req.resolution;
     }
   } else if (["16:9", "9:16", "1:1", "4:3", "3:4"].includes(req.aspect)) scene.aspect_ratio = req.aspect;
@@ -706,12 +765,13 @@ async function pixmax(pf: Platform, model: string, req: RenderRequest, onLine: L
 // PixVerse's published API price table where it lists the model, otherwise a rough family estimate. The real charge
 // is read from the account balance before and after each render and reported in the render log.
 const PV_EST: [RegExp, number][] = [
+  [/^kling-image|^minimax-h3-image|^krea/, 10], [/^happywan/, 135],
   [/^v6$/, 45], [/^pixverse-c1$/, 50], [/^v5\.6$/, 45],
   [/4k/, 150], [/^veo-3\.1-standard/, 200], [/^veo-3\.1-fast/, 100], [/^veo-3\.1-lite/, 60], [/^sora-2-pro/, 200], [/^sora-2/, 80],
   [/^seedance-2\.5/, 100], [/^seedance-2\.0-standard/, 80], [/^seedance-2\.0-fast/, 50], [/^seedance-2\.0-mini/, 40],
   [/^kling.*pro/, 90], [/^kling/, 60], [/^wan-3/, 60], [/^minimax-h3-max/, 80], [/^minimax/, 60], [/^flux-3/, 60],
   [/^grok/, 40], [/^gemini-omni/, 50], [/^happyhorse/, 50],
-  [/^gpt-image/, 20], [/nano-banana|gemini-3/, 15], [/^seedream/, 10], [/^kling-image/, 10], [/^qwen/, 8], [/^gemini/, 10],
+  [/^gpt-image/, 20], [/nano-banana|gemini-3/, 15], [/^seedream/, 10], [/^qwen/, 8], [/^gemini/, 10],
 ];
 const pvEstimate = (id: string, kind: ModelKind) => PV_EST.find(([re]) => re.test(id))?.[1] ?? (kind === "image" ? 10 : 60);
 const PV_NAMES: Record<string, string> = { v6: "PixVerse V6", "v5.6": "PixVerse V5.6", "pixverse-c1": "PixVerse C1" };
@@ -726,7 +786,7 @@ const pvName = (id: string) =>
     .replace(/ (\d)K$/, " $1K");
 
 type PvParam = { supported?: boolean | null; enum?: unknown[] | null; max_count?: number };
-type PvCaps = { models?: Record<string, { parameters?: Record<string, PvParam> }>; default_model?: string };
+type PvCaps = { models?: Record<string, { display_name?: string; parameters?: Record<string, PvParam> }>; default_model?: string };
 
 /** tools/call on PixVerse, returning its structured reply (or the JSON inside its text) */
 // read-only tools may be retried after a dropped connection; create_* calls never are (that could pay twice)
@@ -754,14 +814,14 @@ async function pixverseCatalog(pf: Platform): Promise<CatalogEntry[]> {
   const out: CatalogEntry[] = [];
   for (const [id, m] of Object.entries(image.models || {})) {
     const p = m.parameters || {};
-    out.push({ native: id, name: pvName(id), kind: "image", credits: pvEstimate(id, "image"), mode: `img:${p.images?.max_count || 0}`, resolutions: list(p.quality).map(String) });
+    out.push({ native: id, name: m.display_name || pvName(id), kind: "image", credits: pvEstimate(id, "image"), mode: `img:${p.images?.max_count || 0}`, resolutions: list(p.quality).map(String) });
   }
   for (const [id, m] of Object.entries(video.models || {})) {
     const p = m.parameters || {};
     const r = ref.models?.[id]?.parameters;
     // mode carries what references the model takes: "ref:<images>:<videos>" when it has a reference mode
     const mode = (r ? `ref:${r.images?.max_count || 0}:${r.videos?.max_count || 0}` : `frame:${p.images?.max_count || 0}`) + (id === "grok-imagine-1.5" ? ":needs-image" : "");
-    out.push({ native: id, name: pvName(id), kind: "video", credits: pvEstimate(id, "video"), mode, durations: list(p.duration).map(Number).filter((d) => d > 0), resolutions: list(p.quality).map(String) });
+    out.push({ native: id, name: PV_NAMES[id] || m.display_name || pvName(id), kind: "video", credits: pvEstimate(id, "video"), mode, durations: list(p.duration).map(Number).filter((d) => d > 0), resolutions: list(p.quality).map(String) });
   }
   return out;
 }
@@ -912,7 +972,13 @@ export function estimateOn(pf: Platform, modelId: string, kind: ModelKind, durat
   if (base === undefined) return undefined;
   const nat = pf.nativeModels?.[modelId];
   const res = nat ? pickRes(resolution, nat.resolutions) : undefined;
+  if (base === 0) return 0;
   const pixverse = (pf.adapter || detectAdapter(pf)) === "pixverse";
+  if (nat && /^Omni 1\.2/.test(nat.id)) {
+    // Google Flow: 3 a second up to 10 s, 6 a second for longer clips; a third of that at 360p
+    const sec = Math.min(15, Math.max(3, Math.round(duration || 5)));
+    return Math.ceil((sec * (sec > 10 ? 6 : 3)) / (normRes(res || "720p") === "360p" ? 3 : 1));
+  }
   if (pixverse && kind === "video" && nat) {
     const r = normRes(res || nat.baseRes || "720p");
     const sec = Math.max(1, Math.round(duration || 5));

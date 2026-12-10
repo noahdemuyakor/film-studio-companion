@@ -12,7 +12,7 @@ export const usePower = create<{ busy: boolean; steps: PowerStep[] }>(() => ({ b
 const platform = (id: string) => useStudio.getState().platforms.find((p) => p.id === id)!;
 const patch = (id: string, x: Partial<Platform>) => useStudio.getState().update("platforms", (v) => v.map((p) => (p.id === id ? { ...p, ...x } : p)));
 
-async function connect(p: Platform): Promise<string> {
+async function connect(p: Platform, say: (note: string) => void): Promise<string> {
   if (p.mode === "cli") {
     if (detectAdapter(p) !== "pixmax") return "";
     if (!(await pixmaxStatus()).loggedIn) throw new Error("Not signed in");
@@ -21,10 +21,14 @@ async function connect(p: Platform): Promise<string> {
     const tools = await mcpDiscover(p);
     patch(p.id, { tools, status: "connected", note: `${tools.length} tools discovered`, balanceSource: tools.some((t) => t.role === "balance") ? "live" : "manual" });
   }
-  // a full model list takes a minute on some platforms, so it's only loaded when there isn't one yet
-  if (!Object.keys(platform(p.id).nativeModels || {}).length) await syncCatalog(platform(p.id));
   const credits = p.mode === "cli" ? null : await syncBalance(platform(p.id));
-  return credits === null ? "Connected" : `${credits.toLocaleString()} credits`;
+  const note = credits === null ? "Connected" : `${credits.toLocaleString()} credits`;
+  // new models come out all the time: reload the list twice a day, and keep the old one if that fails
+  if (Date.now() - (platform(p.id).catalogAt || 0) > 12 * 3600e3) {
+    say(`${note} · looking for new models…`);
+    await syncCatalog(platform(p.id)).catch(() => 0);
+  }
+  return `${note} · ${Object.keys(platform(p.id).models).length} models`;
 }
 
 export async function powerUp(): Promise<void> {
@@ -35,7 +39,7 @@ export async function powerUp(): Promise<void> {
   await Promise.all(
     list.map(async (p) => {
       try {
-        mark(p.id, { state: "on", note: await connect(p) });
+        mark(p.id, { state: "on", note: await connect(p, (note) => mark(p.id, { state: "on", note })) });
       } catch (e) {
         const note = e instanceof Error ? e.message : String(e);
         patch(p.id, { status: "error", note });

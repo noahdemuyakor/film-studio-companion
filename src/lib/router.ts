@@ -92,7 +92,7 @@ ${cont.value}` : input.prompt, mode: "local" as const } : await compilePrompt(in
     return { id: uid("shot"), title: input.title, prompt: input.prompt, compiled: "", continuity: "", modelId: model.id, settings, refIds: input.refs.map((r) => r.id), castIds: input.cast.map((c) => c.id), extendBack: input.extendBack || 0, extendForward: input.extendForward || 0, status: "error", error: e instanceof Error ? e.message : String(e), seed: 0, credits: 0, createdAt: Date.now() };
   }
   onStage?.("rendering", { compiled: compiled.value, continuity: cont.value });
-  const asked = Math.min(30, settings.duration + (input.extendBack || 0) + (input.extendForward || 0));
+  const asked = Math.min(60, settings.duration + (input.extendBack || 0) + (input.extendForward || 0));
   // keep the clip to a length the model really accepts (some go to 30 s, some only 8)
   const duration = model.kind !== "video" ? asked : model.durations?.length ? nearest(asked, model.durations) : Math.min(asked, model.maxDuration || asked);
   if (model.resolutions?.length && !model.resolutions.includes(settings.resolution)) settings = { ...settings, resolution: pickRes(settings.resolution, model.resolutions) || settings.resolution };

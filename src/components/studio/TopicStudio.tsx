@@ -1,7 +1,7 @@
 "use client";
 import NextLink from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useStudio, modelById } from "@/lib/store";
+import { useStudio, modelById, usableModels } from "@/lib/store";
 import { produceShot } from "@/lib/router";
 import { bridgeHeaders } from "@/lib/bridge";
 import { audioPlatforms, audioSeconds, listVoices, makeMusic, makeVoice, quoteMusic, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
@@ -63,8 +63,8 @@ export default function TopicStudio() {
   const say = (l: string) => setLog((v) => [l, ...v].slice(0, 60));
   const stop = useRef(false);
 
-  const imageModels = st.models.filter((m) => m.kind === "image" && m.enabled);
-  const videoModels = st.models.filter((m) => m.kind === "video" && m.enabled);
+  const imageModels = usableModels(st.models, st.platforms, "image");
+  const videoModels = usableModels(st.models, st.platforms, "video");
   const [imageModelId, setImageModelId] = useState(st.imageModelId);
   const [videoModelId, setVideoModelId] = useState(st.modelId);
   const [imgRes, setImgRes] = useState("1K");

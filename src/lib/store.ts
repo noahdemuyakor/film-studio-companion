@@ -208,3 +208,12 @@ export const useStudio = create<StudioState>()(
 export function modelById(models: ModelDef[], id: string) {
   return models.find((m) => m.id === id) || models[0];
 }
+
+const FIRST = ["happywan", "seedance-2-5", "kling-4-0", "omni-1-2-flash", "veo-3-1", "wan-3-0", "minimax-h3", "nano-banana-3", "nano-banana-2-1", "nano-banana-pro", "nano-banana-2", "nano-banana-2-lite", "nano-banana-lite", "nano-banana"];
+/** Models that can really run: a switched-on platform has them, or they're the person's own. Newest families first, then A to Z. */
+export function usableModels(models: ModelDef[], platforms: Platform[], kind: ModelDef["kind"]): ModelDef[] {
+  const all = models.filter((m) => m.enabled && m.kind === kind);
+  const ok = all.filter((m) => m.apiKeyEnc || (!m.builtin && m.notes !== "platform") || platforms.some((p) => p.enabled && p.models[m.id] !== undefined));
+  const rank = (m: ModelDef) => (FIRST.indexOf(m.id) + 1 || 99);
+  return (ok.length ? ok : all).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+}

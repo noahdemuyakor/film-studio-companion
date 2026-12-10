@@ -9,10 +9,10 @@ import { artGradient, fileToDataUrl, uid } from "@/lib/util";
 import { Badge, Select } from "../ui";
 import { Copy, Film, Link, Plus, Rerun, Trash } from "../Icons";
 
-/** Clip lengths to offer for a video model: the exact ones its platforms accept, else common lengths up to its maximum (30 s at most). */
+/** Clip lengths to offer for a video model: the exact ones its platforms accept, else common lengths up to its maximum (60 s at most). */
 export function durationOptions(m: { durations?: number[]; maxDuration?: number }) {
-  if (m.durations?.length) return m.durations.filter((d) => d <= 30);
-  return [3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30].filter((d) => d <= (m.maxDuration || 10));
+  if (m.durations?.length) return m.durations.filter((d) => d <= 60);
+  return [3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 45].filter((d) => d <= (m.maxDuration || 10));
 }
 
 /** Resolutions to offer for a model: the ones its platforms accept, else a common set. */
@@ -126,7 +126,7 @@ export function LiveToggle() {
 
 /** Short label for one platform in a "Pay with" list: name, balance and anything that stops it being used. */
 function payLabel(p: { name: string; balance: number; enabled: boolean; status: string }, modelOk: boolean | null) {
-  const note = !p.enabled ? " · switched off" : modelOk === false ? " · doesn't offer this model" : p.status !== "connected" ? " · not connected (preview only)" : "";
+  const note = !p.enabled ? " · switched off" : modelOk === false ? " · doesn't have this model" : p.status !== "connected" ? " · not connected (preview only)" : "";
   return `${p.name} · ${p.balance.toLocaleString()} cr${note}`;
 }
 
@@ -143,7 +143,9 @@ export function RouteSelector({ mode, lock, onChange, compact, modelId }: { mode
   ];
   const offers = (p: (typeof platforms)[number]) => (modelId ? p.models[modelId] !== undefined : null);
   const chosen = platforms.find((p) => p.id === lock);
-  const warn = mode === "lock" && (!chosen ? "Pick whose credits pay." : !chosen.enabled ? `${chosen.name} is switched off in Settings.` : offers(chosen) === false ? `${chosen.name} doesn't offer this model.` : "");
+  const warn = mode === "lock" && (!chosen ? "Pick whose credits pay." : !chosen.enabled ? `${chosen.name} is switched off in Settings.` : "");
+  const model = useStudio((s) => s.models.find((m) => m.id === modelId));
+  const elsewhere = useElsewhere(model, mode, lock);
   const list = [...platforms].sort((a, b) => Number(b.enabled) - Number(a.enabled) || Number(offers(b) !== false) - Number(offers(a) !== false) || b.balance - a.balance);
   return (
     <div className="flex flex-col gap-1.5" aria-label="Pay with">
@@ -170,6 +172,7 @@ export function RouteSelector({ mode, lock, onChange, compact, modelId }: { mode
         </div>
       )}
       {warn && <p className="text-[10px] text-[#ff5c9a]">{warn}</p>}
+      {!warn && elsewhere}
       {!compact && <LiveToggle />}
     </div>
   );
@@ -182,7 +185,8 @@ export function PayWith({ modelId }: { modelId?: string }) {
   const value = st.routeMode === "lock" ? st.lockPlatform : "";
   const list = [...st.platforms].sort((a, b) => Number(b.enabled) - Number(a.enabled) || Number(offers(b) !== false) - Number(offers(a) !== false) || b.balance - a.balance);
   const chosen = st.platforms.find((p) => p.id === value);
-  const bad = chosen && (!chosen.enabled || offers(chosen) === false);
+  const elsewhere = useElsewhere(st.models.find((m) => m.id === modelId), st.routeMode, st.lockPlatform);
+  const bad = chosen && !chosen.enabled;
   return (
     <>
     <LiveToggle />
@@ -196,8 +200,19 @@ export function PayWith({ modelId }: { modelId?: string }) {
         className="text-12"
       />
     </span>
+    {elsewhere}
     </>
   );
+}
+
+/** When the chosen platform doesn't have the model: who runs it instead, or why nobody can. */
+function useElsewhere(model: ModelDef | undefined, mode: RouteMode, lock: string) {
+  const platforms = useStudio((s) => s.platforms);
+  const chosen = platforms.find((p) => p.id === lock);
+  if (!model || mode !== "lock" || !chosen?.enabled || chosen.models[model.id] !== undefined) return null;
+  const plan = routeLocal(model, "lock", lock, platforms);
+  const by = platforms.find((p) => p.id === plan.platformId);
+  return <span className={`text-12 ${by ? "text-lime" : "text-[#ff5c9a]"}`}>{by ? `${chosen.name} doesn't have ${model.name}, so ${by.name} runs it and its credits pay.` : plan.blocked}</span>;
 }
 
 const KINDS: RefKind[] = ["character", "prop", "location", "style", "audio"];

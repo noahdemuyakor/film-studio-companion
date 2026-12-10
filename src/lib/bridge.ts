@@ -281,11 +281,13 @@ export function routeLocal(model: ModelDef, mode: RouteMode, lockId: string, pla
     .map((pf) => {
       // this platform's price at the chosen length and resolution
       const cost = estimateOn(pf, model.id, model.kind, duration, resolution) ?? 0;
-      const ok = pf.balance - cost >= pf.threshold;
+      const ok = cost === 0 || pf.balance - cost >= pf.threshold;
       return { platformId: pf.id, cost, ok, why: ok ? `${pf.balance} credits available` : `only ${pf.balance} credits (reserve ${pf.threshold})` };
     })
     .sort((a, b) => {
       if (a.ok !== b.ok) return a.ok ? -1 : 1;
+      const on = (id: string) => platforms.find((x) => x.id === id)?.status === "connected";
+      if (on(a.platformId) !== on(b.platformId)) return on(a.platformId) ? -1 : 1; // one that can render now
       if (a.cost !== b.cost) return a.cost - b.cost;
       const pa = platforms.find((x) => x.id === a.platformId)!;
       const pb = platforms.find((x) => x.id === b.platformId)!;
@@ -293,16 +295,19 @@ export function routeLocal(model: ModelDef, mode: RouteMode, lockId: string, pla
     });
   const name = (id: string) => platforms.find((x) => x.id === id)?.name || id;
   if (mode === "lock" && lockId) {
-    // "I choose": the person picked whose credits pay. Never switch to another platform behind their back.
+    // "I choose": the person picked whose credits pay. Only a model that platform doesn't have runs elsewhere, and the
+    // page names that platform and its price before anything is pressed (see PayWith).
     const pf = platforms.find((x) => x.id === lockId);
     const locked = alternatives.find((a) => a.platformId === lockId);
     if (locked?.ok) return { platformId: lockId, cost: locked.cost, reason: `You chose ${name(lockId)} (${locked.cost} cr)`, failover: false, alternatives };
+    const other = pf?.enabled && !locked ? alternatives.find((a) => a.ok && platforms.find((x) => x.id === a.platformId)?.status === "connected") : undefined;
+    if (other) return { platformId: other.platformId, cost: other.cost, reason: `${pf!.name} doesn't have ${model.name}: ${name(other.platformId)} runs it (${other.cost} cr)`, failover: true, alternatives };
     const blocked = !pf
       ? "The platform you chose no longer exists — pick another under “Pay with”."
       : !pf.enabled
         ? `${pf.name} is switched off in Settings — turn it on or pick another platform.`
         : !locked
-          ? `${pf.name} doesn't offer ${model.name} — pick another model or platform.`
+          ? `${pf.name} doesn't have ${model.name}, and no other connected platform with enough credits does — pick another model.`
           : `${pf.name} has ${pf.balance} credits; this needs ${locked.cost} and you keep ${pf.threshold} in reserve — pick another platform or lower the reserve.`;
     return { platformId: null, cost: locked?.cost ?? estimateCost(model, duration), reason: blocked, failover: false, alternatives, blocked };
   }

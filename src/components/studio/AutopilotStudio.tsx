@@ -1,7 +1,7 @@
 "use client";
 import NextLink from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { useStudio } from "@/lib/store";
+import { useStudio, usableModels } from "@/lib/store";
 import { DAY_NAMES, newAutopilot, perVideoCost, reschedule, slots, type Autopilot, type ApItem } from "@/lib/autopilot";
 import { audioPlatforms, listVoices, type Voice } from "@/lib/audio";
 import { CAPTIONS, FORMATS, STYLES, sceneCount, topicIdeas } from "@/lib/topic";
@@ -68,8 +68,8 @@ export default function AutopilotStudio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vpf?.id, t.language]);
 
-  const imageModels = st.models.filter((m) => m.kind === "image" && m.enabled);
-  const videoModels = st.models.filter((m) => m.kind === "video" && m.enabled);
+  const imageModels = usableModels(st.models, st.platforms, "image");
+  const videoModels = usableModels(st.models, st.platforms, "video");
   const per = perVideoCost(ap);
   const [agree, setAgree] = useState({ review: false, rights: false });
 

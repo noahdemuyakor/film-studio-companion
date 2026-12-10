@@ -26,12 +26,12 @@ export async function writeDramaScript(o: { idea: string; genre: string; minutes
   throw new Error(text ? "Claude's answer wasn't a script. Try again, or say a bit more about the story." : claudeFailure());
 }
 
-/** Looks and outfits for characters that have none yet, taken from the script. Returns only what Claude filled in. */
+/** Looks and outfits for characters that have none yet, taken from the script, or invented to suit the name when there is none. Returns only what Claude filled in. */
 export async function describeCast(script: string, cast: CastMember[]): Promise<{ name: string; role: string; look: string; outfit: string }[]> {
   const text = await askClaude(
     "Cast looks",
     'You are the casting and costume designer of a short drama. For each named character give a role (2-5 words), a look (age, skin tone, hair, build, distinctive features; one sentence a portrait artist can draw) and an outfit (one phrase) that fit the script and its setting. Follow anything the script states. Reply JSON only: {"cast":[{"name":string,"role":string,"look":string,"outfit":string}]}',
-    `Characters: ${cast.map((c) => c.name).join(", ")}\n\nScript:\n${script.slice(0, 12000)}`,
+    `Characters: ${cast.map((c) => `${c.name} (${c.role || "role open"})`).join(", ")}\n\n${script.trim() ? `Script:\n${script.slice(0, 12000)}` : "There is no script yet: invent a distinct, believable look for each one that suits the name. Use each name exactly as given."}`,
     1500,
   );
   try {

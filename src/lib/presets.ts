@@ -134,6 +134,17 @@ export const PRESET_MODELS: ModelDef[] = [
     blurb: "Fast, cheap drafts for blocking and timing.",
   }),
   v({
+    id: "happywan",
+    name: "HappyWan",
+    vendor: "Alibaba",
+    capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"],
+    maxDuration: 45,
+    resolutions: ["480p", "720p", "1080p"],
+    cost: 60,
+    costPerSecond: 12,
+    blurb: "Up to 45 seconds in one take, with sound.",
+  }),
+  v({
     id: "wan-2-7",
     name: "Wan 2.7",
     vendor: "Alibaba",
@@ -158,6 +169,14 @@ export const PRESET_MODELS: ModelDef[] = [
     cost: 22,
     costPerSecond: 6,
     blurb: "Expressive faces and fluid character acting.",
+  }),
+  i({
+    id: "nano-banana-3",
+    name: "Nano Banana 3",
+    vendor: "Google",
+    capabilities: ["t2i", "i2i", "char_ref"],
+    cost: 3,
+    blurb: "Google's newest: precise edits and steadier characters.",
   }),
   i({
     id: "nano-banana-2-1",

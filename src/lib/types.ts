@@ -268,6 +268,7 @@ export interface Platform {
   allotment: number;
   period: "monthly" | "daily";
   threshold: number; // keep at least this many credits
+  catalogAt?: number; // when the model list was last loaded
   models: Record<string, number>; // registry model id -> credits per render on this platform
   features: string[];
   tools: McpTool[];
