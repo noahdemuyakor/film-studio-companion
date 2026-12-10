@@ -725,6 +725,25 @@ async function vidsCall(pf: Platform, tool: string, args: Record<string, unknown
   return r.result || r;
 }
 
+/** Moves Flow or Vids to another Google account that is already signed in to their window. Returns its name. */
+export async function useGoogleAccount(pf: Platform, email: string, onLine: Line = () => {}): Promise<string> {
+  onLine(`Switching ${pf.name} to ${email}…`);
+  type R = { account?: string; error?: string; still_working?: boolean; task_id?: string; status?: string; result?: R };
+  let r: R;
+  if (pf.adapter === "vids") r = (await vidsCall(pf, "vids_account", { account: email })) as R;
+  else {
+    const raw = await call(pf, "flow_account", { account: email }).catch((e) => {
+      throw /not found|unknown|not a function|no such|404/i.test(String(e)) ? new Error("Close and reopen the Claude desktop app so it loads the updated Flow connector, then try again.") : e;
+    });
+    r = parse<R>(raw) || { error: raw.slice(0, 200) };
+    const task_id = r.task_id;
+    for (let i = 0; task_id && i < 5 && (r.still_working || r.status === "running"); i++) r = parse<R>(await call(pf, "flow_wait", { task_id })) || {};
+    r = r.result || r;
+  }
+  if (!r.account) throw new Error(r.error || `${pf.name} didn't switch account.`);
+  return r.account.replace(/, Google membership$/, "");
+}
+
 /** Signed in, with the app's own Vids video to work in. Returns that video's id. */
 export async function vidsReady(pf: Platform, onLine: Line = () => {}): Promise<string> {
   const s = await vidsCall(pf, "vids_status", {});

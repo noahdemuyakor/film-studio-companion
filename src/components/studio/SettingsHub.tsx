@@ -5,7 +5,7 @@ import { useStudio } from "@/lib/store";
 import { CLAUDE_MODELS, testClaude } from "@/lib/engine";
 import { encryptSecret, maskSecret } from "@/lib/secure";
 import { addLedger, bridgeHealth, bridgeModule, claudePlatformWizard, mcpDiscover, syncBalance } from "@/lib/bridge";
-import { detectAdapter, flickCreateProject, flickProjects, flowReady, vidsReady, pixmaxCanvas, pixmaxLogin, pixmaxProjects, pixmaxStatus, syncCatalog } from "@/lib/adapters";
+import { detectAdapter, flickCreateProject, flickProjects, flowReady, useGoogleAccount as moveGoogle, vidsReady, pixmaxCanvas, pixmaxLogin, pixmaxProjects, pixmaxStatus, syncCatalog } from "@/lib/adapters";
 import { accountsOf, addAccount, removeAccount, renameAccount, switchAccount, unitOf } from "@/lib/accounts";
 import { usePower } from "@/lib/power";
 import { MODE_LABEL } from "@/lib/platforms";
@@ -69,6 +69,41 @@ function EngineCard() {
         </ul>
       </div>
     </section>
+  );
+}
+
+/** Flow and Vids: which of the Google accounts signed in to their window is used */
+function GoogleAccount({ p }: { p: Platform }) {
+  const [email, setEmail] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    try {
+      const name = await moveGoogle(p, email.trim(), setMsg);
+      // projects belong to the account, so the new one starts with its own
+      useStudio.getState().update("platforms", (v) => v.map((x) => (x.id === p.id ? { ...x, adapterConfig: { googleAccount: name } } : x)));
+      const now = useStudio.getState().platforms.find((x) => x.id === p.id)!;
+      await (p.adapter === "vids" ? vidsReady(now, setMsg) : flowReady(now, setMsg));
+      const n = await syncBalance(useStudio.getState().platforms.find((x) => x.id === p.id)!);
+      setMsg(`Now using ${name}${n !== null ? ` · ${n.toLocaleString()} credits` : ""}`);
+      setEmail("");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-w50">Google account{p.adapterConfig?.googleAccount ? `: ${p.adapterConfig.googleAccount}` : ""}</span>
+      <div className="flex gap-1.5">
+        <Input aria-label={`${p.name} Google account`} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email signed in to the Flow window" />
+        <button disabled={busy || !email.trim() || p.status !== "connected"} onClick={go} className="h-8 px-3 rounded-8 bg-w10 font-semibold shrink-0 disabled:opacity-50">
+          {busy ? "Switching…" : "Switch"}
+        </button>
+      </div>
+      {msg && <span className="text-w60">{msg}</span>}
+    </div>
   );
 }
 
@@ -154,6 +189,7 @@ function AdapterSetup({ p, patch }: { p: Platform; patch: (x: Partial<Platform>)
         </div>
       )}
       {p.adapter === "imagineart" && <p className="text-w50">Organization: {p.adapterConfig?.orgId ? "chosen" : "picked automatically on the first render (you have one)"}.</p>}
+      {(p.adapter === "flow" || p.adapter === "vids") && <GoogleAccount p={p} />}
       {p.adapter === "flow" && <p className="text-w50">The app opens a Flow project by itself. Images cost 0 credits. Leave the Flow window alone while it renders.</p>}
       {p.adapter === "vids" && <p className="text-w50">Vids has no credits: pictures use your Google account&apos;s Gemini allowance, and each clip counts as 1 of your monthly clips. Type how many clips your plan gives you under Balance. It works in the same window as Flow.</p>}
       {p.adapter === "openart" && <p className="text-w50">Renders go to your default OpenArt project. Each one is price-checked before it starts.</p>}

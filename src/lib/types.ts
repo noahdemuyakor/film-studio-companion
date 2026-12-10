@@ -306,7 +306,7 @@ export interface Platform {
   /** which built-in adapter drives real renders on this platform (detected from its tools) */
   adapter?: "flick" | "openart" | "imagineart" | "flow" | "vids" | "pixmax" | "pixverse";
   /** per-platform choices the adapter needs: Flick project, ImagineArt organization */
-  adapterConfig?: { projectId?: string; projectName?: string; orgId?: string };
+  adapterConfig?: { projectId?: string; projectName?: string; orgId?: string; googleAccount?: string };
   /** registry model id -> this platform's own model id (and OpenArt mode) */
   nativeModels?: Record<string, { id: string; mode?: string; kind: ModelKind; durations?: number[]; resolutions?: string[]; baseRes?: string; resNative?: Record<string, string> }>;
 }

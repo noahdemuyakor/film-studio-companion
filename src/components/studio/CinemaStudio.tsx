@@ -7,9 +7,9 @@ import { produceShot } from "@/lib/router";
 import { compilePrompt, continuity } from "@/lib/engine";
 import { planRoute, type PreflightLine } from "@/lib/bridge";
 import type { CinemaSettings, RoutePlan, Shot } from "@/lib/types";
-import { uid } from "@/lib/util";
+import { fileToDataUrl, uid } from "@/lib/util";
 import Scene from "../Scene";
-import { At, Bars, Book, ChevronR, Close, Folder, Image as ImageIcon, Lock, Mic, Plus, Speaker, Spark, Wave } from "../Icons";
+import { At, Bars, Book, ChevronR, Close, Folder, Lock, Mic, Plus, Speaker, Spark, Wave } from "../Icons";
 import { Chip, Select, Slider } from "../ui";
 import { unitOf } from "@/lib/accounts";
 import { durationOptions, nearestRes, RefPicker, resolutionOptions, RouteSelector, ShotCard, usePrice, useRunsOn, Vault, type PickedRef } from "./shared";
@@ -32,7 +32,7 @@ function Row({ label, value, onClick, right }: { label: string; value: React.Rea
   );
 }
 
-export function HowItWorks() {
+export function HowItWorks({ image, onImage }: { image?: string; onImage: (r: PickedRef) => void }) {
   const cols = [
     { t: "Add image", b: "Upload or generate an image to start your animation", scene: "dusk", kind: "upload" },
     { t: "Choose preset", b: "Pick a camera preset to control your image movement", scene: "field", kind: "preset" },
@@ -49,13 +49,23 @@ export function HowItWorks() {
           <article key={c.t}>
             <div className="relative aspect-[300/228] rounded-16 overflow-hidden bg-ink-2 border border-w5">
               {c.kind === "upload" && (
-                <div
-                  className="absolute inset-[10%] rounded-12 border border-dashed border-w10 flex flex-col items-center justify-center gap-2"
-                  style={{ background: "radial-gradient(ellipse at 22% 85%, #b9566c 0 14%, #2d2c5c 26%, transparent 34%)" }}
-                >
-                  <ImageIcon size={22} />
-                  <span className="hidden md:block font-display font-bold text-14 lg:text-16">UPLOAD IMAGE</span>
-                </div>
+                <label title="Add the image your video starts from" className="absolute inset-[10%] rounded-12 border border-dashed border-w10 hover:border-w30 grid place-items-center cursor-pointer overflow-hidden focus-within:border-lime">
+                  {image && <img src={image} alt="Your starting image" className="absolute inset-0 w-full h-full object-cover" />}
+                  <span className="relative w-10 h-10 md:w-14 md:h-14 rounded-full bg-white text-dark grid place-items-center">
+                    <Plus size={22} />
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    aria-label="Add image"
+                    className="sr-only"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f?.type.startsWith("image/")) onImage({ id: uid("ref"), url: await fileToDataUrl(f), name: f.name });
+                    }}
+                  />
+                </label>
               )}
               {c.kind === "preset" && <Scene name="field" className="absolute top-[13%] bottom-[13%] left-[29%] right-[29%] rounded-8 border-2 border-lime" style={{ boxShadow: "-90px 0 0 -10px #3b2d1f88, 90px 0 0 -10px #50524f88" }} />}
               {c.kind === "get" && <Scene name="city" className="absolute inset-[5%] rounded-12 border-4 border-white" />}
@@ -445,7 +455,7 @@ export default function CinemaStudio() {
         </header>
         <div className="thin-scroll flex-1 overflow-y-auto">
           {panel === "how" || !hydrated || st.shots.length === 0 ? (
-            <HowItWorks />
+            <HowItWorks image={firstPick[0]?.url} onImage={(r) => setFirstPick([r])} />
           ) : (
             <div className="p-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
               {st.shots.map((shot) => (
