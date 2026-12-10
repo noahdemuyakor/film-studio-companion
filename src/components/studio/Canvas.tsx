@@ -605,7 +605,7 @@ function ScriptNode({ id, data }: NodeProps) {
     });
     useStudio.getState().update("nodes", (ns) => [...ns, ...newNodes]);
     useStudio.getState().update("edges", (es) => [...es, ...newEdges]);
-    patchNode(id, { note: `${r.mode === "live" ? "Claude" : "Local engine"}: ${r.value.scenes.length} scenes → ${newNodes.length} shot nodes` });
+    patchNode(id, { note: `Claude: ${r.value.scenes.length} scenes → ${newNodes.length} shot nodes` });
     setBusy(false);
   };
   return (

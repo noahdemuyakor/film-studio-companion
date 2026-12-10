@@ -113,12 +113,14 @@ mkdirSync(CLAUDE_CWD, { recursive: true });
 
 /* Claude sign-in: status and login are Claude Code's own commands, with fixed arguments. Login opens in its own window
    and in the browser, so passwords and codes go to Claude only; the bridge and the page never see them. */
+// Subscription only: without these, Claude Code can't fall back to an API key or another provider that bills per use.
+const CLAUDE_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ANTHROPIC_|CLAUDE_CODE_USE_)/i.test(k)));
 let authCache = { at: 0, value: null };
 let loginOpenedAt = 0;
 function claudeStatus(fresh) {
   if (!fresh && authCache.value && Date.now() - authCache.at < 15000) return Promise.resolve(authCache.value);
   return new Promise((ok) => {
-    const child = spawn(CLAUDE_BIN, ["auth", "status"], { cwd: CLAUDE_CWD, shell: false, env: process.env, windowsHide: true });
+    const child = spawn(CLAUDE_BIN, ["auth", "status"], { cwd: CLAUDE_CWD, shell: false, env: CLAUDE_ENV, windowsHide: true });
     let out = "";
     const timer = setTimeout(() => child.kill(), 20000);
     const done = (value) => {
@@ -131,7 +133,7 @@ function claudeStatus(fresh) {
     child.on("close", () => {
       try {
         const j = JSON.parse(out);
-        done({ installed: true, loggedIn: !!j.loggedIn, plan: j.subscriptionType || "", expiresAt: j.loginExpiresAt || null });
+        done({ installed: true, loggedIn: !!j.loggedIn && /^(claude\.ai|oauth)/i.test(j.authMethod || ""), plan: j.subscriptionType || "", expiresAt: j.loginExpiresAt || null });
       } catch {
         done({ installed: true, loggedIn: false, error: "Claude Code didn't report its sign-in state" });
       }
@@ -143,8 +145,8 @@ function claudeLogin(res) {
   const args = ["auth", "login", "--claudeai"];
   const win = process.platform === "win32";
   const child = win
-    ? spawn("cmd.exe", ["/d", "/c", "start", "Claude sign-in", CLAUDE_BIN, ...args], { cwd: CLAUDE_CWD, shell: false, env: process.env })
-    : spawn(CLAUDE_BIN, args, { cwd: CLAUDE_CWD, shell: false, env: process.env, detached: true, stdio: "ignore" });
+    ? spawn("cmd.exe", ["/d", "/c", "start", "Claude sign-in", CLAUDE_BIN, ...args], { cwd: CLAUDE_CWD, shell: false, env: CLAUDE_ENV })
+    : spawn(CLAUDE_BIN, args, { cwd: CLAUDE_CWD, shell: false, env: CLAUDE_ENV, detached: true, stdio: "ignore" });
   child.on("error", (e) => !res.headersSent && send(res, 500, { error: `Couldn't open Claude's sign-in: ${e.message}` }));
   child.on("spawn", () => {
     loginOpenedAt = Date.now();
@@ -154,14 +156,15 @@ function claudeLogin(res) {
   });
 }
 
-function runClaude(res, body) {
+async function runClaude(res, body) {
+  if (!(await claudeStatus()).loggedIn) return send(res, 401, { error: "You're signed out of your Claude subscription. Sign in with the Claude button at the top of the page." });
   const { system = "", user = "", model = "" } = body;
   if (typeof system !== "string" || typeof user !== "string") return send(res, 400, { error: "system and user must be strings" });
   if (model && !/^[a-z0-9][a-z0-9.\-]{1,60}$/i.test(model)) return send(res, 400, { error: "bad model name" });
   const args = ["-p", "--output-format", "json", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"];
   if (system) args.push("--system-prompt", system);
   if (model) args.push("--model", model);
-  const child = spawn(CLAUDE_BIN, args, { cwd: CLAUDE_CWD, shell: false, env: process.env });
+  const child = spawn(CLAUDE_BIN, args, { cwd: CLAUDE_CWD, shell: false, env: CLAUDE_ENV });
   let out = "";
   let err = "";
   let done = false;

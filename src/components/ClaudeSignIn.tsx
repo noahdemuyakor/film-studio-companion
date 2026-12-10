@@ -8,7 +8,7 @@ import { useHydrated } from "./Hydrate";
 
 const TEXT: Record<ClaudeState, [string, string]> = {
   checking: ["Checking Claude…", ""],
-  ready: ["Claude is signed in", "Claude Code runs the whole app on your own Claude plan: scripts, prompts, breakdowns, planning and the coach."],
+  ready: ["Claude is signed in", "Claude Code runs the whole app on your Claude subscription, never an API key: scripts, prompts, breakdowns, planning and the coach."],
   "signed-out": ["Claude is signed out", "Sign in once and the whole app powers up: Claude runs it and your platforms reconnect. The sign-in is Claude's own page: this app never sees your password."],
   "not-installed": ["Claude Code isn't installed", "The engine runs through Claude Code on this computer. Install it from claude.com/claude-code, then check again."],
   "bridge-off": ["The local bridge isn't running", "Claude and your platforms connect through it. Run start-bridge.ps1 in the app folder, then check again."],

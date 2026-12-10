@@ -32,7 +32,7 @@ const PLANS: Plan[] = [
     credits: [["120 credits", "/ month"], ["60 images", "Nano Banana Pro"], ["7 videos", "Wan 2.7 drafts"]],
     sections: [
       { h: "No unlimited models", items: [{ t: "Nano Banana Pro", ok: false }, { t: "Flux.1 Pro", ok: false }, { t: "Stable Diffusion XL", ok: false }, { t: "No other unlimited models", ok: false }] },
-      { h: "Free generations", items: [{ t: "Local engine breakdowns", ok: true }, { t: "Unlimited preview renders", ok: true }] },
+      { h: "Free generations", items: [{ t: "Claude breakdowns on your own plan", ok: true }, { t: "Unlimited preview renders", ok: true }] },
       { h: "Included in plan", items: [{ t: "Credit top-ups with discount", ok: true }, { t: "2 parallel renders", ok: true }, { t: "Node canvas & timeline", ok: true }, { t: "Bring your own models", ok: true }, { t: "Early access to advanced AI features", ok: false }] },
     ],
   },
@@ -219,7 +219,7 @@ const MPLANS: MPlan[] = [
     note: "No difference compared to monthly",
     unlimited: [["Nano Banana Pro", "", "No unlimited"], ["Flux.1 Pro", "", "No unlimited"], ["Stable Diffusion XL", "", "No unlimited"], ["No other unlimited models", "", ""]],
     checks: [["Parallel renders: up to 2 videos, 2 images", true], ["Node canvas, timeline & vault", true], ["Bring your own models & keys", true], ["Early access to new features", false], ["Credit top-ups with discount", true]],
-    yearly: [["Local engine breakdowns", ""], ["Preview renders", ""], ["Cast registry", ""], ["Reference vault (50)", ""], ["Timeline export", ""], ["Model Hub", ""], ["Wallet bar", ""]],
+    yearly: [["Claude breakdowns on your own plan", ""], ["Preview renders", ""], ["Cast registry", ""], ["Reference vault (50)", ""], ["Timeline export", ""], ["Model Hub", ""], ["Wallet bar", ""]],
   },
   {
     name: "Plus",
@@ -478,7 +478,7 @@ const FAQ = [
   ["What can I use AI-generated videos for?", "Short dramas, social content, ads, pitches, previs and storyboards, music videos and more. Check the licence of each model provider you connect for commercial terms."],
   ["How is Film Studio different from other AI video generators?", "It combines a node canvas, a cinema control panel, a drama writers' room and a timeline in one place, and lets you plug in any model. Claude acts as the brain that keeps prompts, continuity and structure consistent across all of them."],
   ["What video quality and formats does Film Studio support?", "Whatever your connected models produce, typically 720p to 4K in 9:16, 21:9, 16:9 or 1:1. The timeline exports an edit list, subtitles and a WebM animatic of the cut."],
-  ["Is Film Studio free to use?", "You can use the whole studio with the local engine and preview renders at no cost. Real renders use your own provider keys or plan credits, and the live Power Engine uses your Claude API key."],
+  ["Is Film Studio free to use?", "You can use the whole studio with your own Claude subscription and preview renders at no extra cost. Real renders use your own provider keys or plan credits, and the live Power Engine uses your Claude API key."],
   ["How much does it cost to generate an AI video on Film Studio?", "Every Generate button shows an estimate from the model's registry entry: a base cost plus a per-second rate. Use cheap draft models for blocking and switch to final models for the hero takes."],
   ["Can I use AI-generated videos commercially?", "Commercial use depends on the terms of the model providers you connect. Film Studio Companion doesn't claim ownership of anything you make."],
 ];

@@ -70,7 +70,7 @@ export function ShotCard({ shot, onRerun, onChain, onTimeline, onDelete }: { sho
         <span className="font-semibold">{shot.title}</span>
         <Badge>{m?.name}</Badge>
         {pf && <Badge tone="lime">via {pf.name}</Badge>}
-        <Badge tone={shot.engine === "live" ? "lime" : "gray"}>{shot.engine === "live" ? "Claude" : "local engine"}</Badge>
+        <Badge tone={shot.engine === "live" ? "lime" : "gray"}>{shot.engine === "live" ? "Claude" : "prompt as written"}</Badge>
         <span className="ml-auto text-w50">{shot.credits} cr</span>
       </div>
       {shot.route && <p className="px-1 text-10 text-w40">{shot.route}</p>}

@@ -101,11 +101,11 @@ export default function DramaStudio() {
   /* ---------------- cast in this episode ---------------- */
   const inEpisode = useMemo(() => {
     const names = new Set((ep?.scenes || []).flatMap((sc) => [...sc.dialogue.map((d) => d.character.toLowerCase()), ...sc.shots.flatMap((s) => s.characters.map((c) => c.toLowerCase()))]));
+    if (!ep?.scenes.length) return st.cast; // no storyboard yet: show the whole cast
     const extra = new Set(ep?.castIds || []);
     return st.cast.filter((c) => names.has(c.name.toLowerCase()) || extra.has(c.id));
   }, [ep?.scenes, ep?.castIds, st.cast]);
   const addCharacter = (existingId?: string) => {
-    if (!ep) return;
     let id = existingId;
     if (!id) {
       const w = { id: uid("w"), name: "Default", description: "" };
@@ -114,7 +114,7 @@ export default function DramaStudio() {
       st.update("cast", (v) => [...v, c]);
       id = c.id;
     }
-    patchEp({ castIds: [...new Set([...(ep.castIds || []), id])] });
+    if (ep) patchEp({ castIds: [...new Set([...(ep.castIds || []), id])] });
   };
   const removeFromEpisode = (c: CastMember) => {
     const named = (ep?.scenes || []).some((sc) => sc.dialogue.some((d) => d.character.toLowerCase() === c.name.toLowerCase()) || sc.shots.some((s) => s.characters.some((x) => x.toLowerCase() === c.name.toLowerCase())));
@@ -396,7 +396,7 @@ export default function DramaStudio() {
 
   if (!hydrated) return <div className="h-[60vh] grid place-items-center text-w40">Loading Short Drama…</div>;
 
-  const canGo = (i: number) => i === 0 || (!!ep?.scenes.length && (i < 4 || allShots.some((s) => s.videoUrl)));
+  const canGo = (i: number) => i <= 1 || (!!ep?.scenes.length && (i < 4 || allShots.some((s) => s.videoUrl)));
   return (
     <div className="flex flex-col">
       <div className="max-w-[1180px] w-full mx-auto px-4 py-4 flex flex-col gap-4">
@@ -470,10 +470,10 @@ export default function DramaStudio() {
         )}
 
         {/* ---------------- 2 · Cast ---------------- */}
-        {step === 1 && ep && (
+        {step === 1 && (
           <section className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="flex-1 min-w-[260px] text-13 text-w60">Everyone in this episode ({inEpisode.length}). Describe how they look, make a portrait to lock their face across every shot, and pick a voice for their lines. Add as many characters as the story needs.</p>
+              <p className="flex-1 min-w-[260px] text-13 text-w60">{ep?.scenes.length ? "Everyone in this episode" : "Your whole cast"} ({inEpisode.length}). Describe how they look, make a portrait to lock their face across every shot, and pick a voice for their lines. Add as many characters as the story needs.</p>
               <button onClick={() => addCharacter()} className="h-9 px-4 rounded-10 bg-lime text-dark text-13 font-bold">+ Add character</button>
               {others.length > 0 && (
                 <Select label="Add an existing character" value="" onChange={(v) => v && addCharacter(v)} options={[{ id: "", label: `+ From your cast (${others.length})…` }, ...others.map((c) => ({ id: c.id, label: c.name }))]} className="text-13 w-56 h-9 rounded-10 bg-w5 px-2" />
@@ -486,11 +486,11 @@ export default function DramaStudio() {
               </label>
               <div className="min-w-[220px]"><PayWith modelId={st.imageModelId} /></div>
               <div className="ml-auto flex flex-wrap gap-2">
-                {inEpisode.some((c) => !c.face.trim()) && (
-                  <button disabled={!!busy} onClick={describeAll} className="h-9 px-4 rounded-10 bg-w10 font-semibold disabled:opacity-50">1 · Let Claude describe them (free)</button>
+                {!!ep?.script.trim() && inEpisode.some((c) => !c.face.trim()) && (
+                  <button disabled={!!busy} onClick={describeAll} className="h-9 px-4 rounded-10 bg-w10 font-semibold disabled:opacity-50">Let Claude describe them (free)</button>
                 )}
                 <button disabled={!!busy || !noPortrait.length || !st.liveRenders} onClick={makeAllPortraits} className="h-9 px-4 rounded-10 bg-white text-dark font-bold disabled:opacity-40">
-                  {!noPortrait.length ? "All portraits made ✓" : st.liveRenders ? `2 · Make ${noPortrait.length} portrait${noPortrait.length > 1 ? "s" : ""} · ~${noPortrait.length * portraitPrice} cr` : "Switch Live on to make portraits"}
+                  {!noPortrait.length ? "All portraits made ✓" : st.liveRenders ? `Make ${noPortrait.length} portrait${noPortrait.length > 1 ? "s" : ""} · ~${noPortrait.length * portraitPrice} cr` : "Switch Live on to make portraits"}
                 </button>
               </div>
             </div>
@@ -518,7 +518,7 @@ export default function DramaStudio() {
                         <input aria-label="Role" value={c.role} onChange={(e) => patchCast(c.id, { role: e.target.value })} placeholder="Role, e.g. the heroine" className="h-7 rounded-6 bg-black/20 px-2 text-12 outline-none" />
                         <span className="flex items-center gap-2">
                           <span className={`text-[11px] ${c.portraitUrl ? "text-lime" : "text-w40"}`}>{c.portraitUrl ? "✓ Face locked" : "No portrait yet"}</span>
-                          <button onClick={() => removeFromEpisode(c)} className="ml-auto text-[11px] text-w40 hover:text-white">Remove</button>
+                          <button hidden={!ep?.scenes.length} onClick={() => removeFromEpisode(c)} className="ml-auto text-[11px] text-w40 hover:text-white">Remove</button>
                         </span>
                       </div>
                     </div>
@@ -541,7 +541,7 @@ export default function DramaStudio() {
               })}
               <button onClick={() => addCharacter()} className="rounded-16 border border-dashed border-w10 min-h-[200px] text-14 text-w50 hover:text-white hover:border-w20">+ Add character</button>
             </div>
-            <button onClick={() => setStep(2)} className="self-end h-10 px-5 rounded-10 bg-lime text-dark font-bold">Storyboard →</button>
+            <button onClick={() => setStep(ep?.scenes.length ? 2 : 0)} className="self-end h-10 px-5 rounded-10 bg-lime text-dark font-bold">{ep?.scenes.length ? "Storyboard →" : "← Write the story"}</button>
           </section>
         )}
 

@@ -492,7 +492,7 @@ export async function claudePlatformWizard(text: string): Promise<{ draft: Parti
   const local = platformFromPaste(text);
   const t0 = performance.now();
   if (claudeSource() === "none") {
-    st.log({ task: "Platform wizard", mode: "local", model: "local engine", ms: 0, ok: true, note: "No Claude set up (no bridge or API key)" });
+    st.log({ task: "Platform wizard", mode: "local", model: "local engine", ms: 0, ok: true, note: "Claude isn't connected" });
     return { draft: { ...local, bridgeCode: bridgeModule(local) }, mode: "local" };
   }
   try {
