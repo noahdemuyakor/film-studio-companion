@@ -1,7 +1,7 @@
 "use client";
 import NextLink from "next/link";
 import { liveNow } from "@/lib/live";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { modelById, useStudio, usableModels } from "@/lib/store";
 import { APERTURES, ASPECTS, CAMERAS, FOCALS, GENRES, LENSES, LIGHTING, MOVES, tempoLabel } from "@/lib/presets";
 import { produceShot } from "@/lib/router";
@@ -17,7 +17,7 @@ import { At, Bars, Book, ChevronR, Close, Folder, Lock, Mic, Plus, Speaker, Spar
 import { Chip, Select, Slider } from "../ui";
 import { unitOf } from "@/lib/accounts";
 import { durationOptions, nearestRes, RefPicker, resolutionOptions, RouteSelector, ShotCard, usePrice, useRunsOn, Vault, type PickedRef } from "./shared";
-import { nearest } from "@/lib/adapters";
+import { nearest, nearestShape } from "@/lib/adapters";
 import Preflight from "./Preflight";
 import { useHydrated } from "../Hydrate";
 import { ResizeHandle, usePanelSize } from "../Resize";
@@ -103,6 +103,19 @@ export default function CinemaStudio() {
   const [refMode, setRefMode] = useState<"refs" | "extend">("refs");
   const [firstPick, setFirstPick] = useState<PickedRef[]>([]);
   const [refPicks, setRefPicks] = useState<PickedRef[]>([]);
+  // "Make video" on a picture brings it here as the first frame, in the picture's own shape
+  useEffect(() => {
+    const pic = st.videoStart;
+    if (!hydrated || !pic) return;
+    setTab("create");
+    setPanel("how");
+    setFirstPick([pic]);
+    st.set({ videoStart: undefined, firstFrame: undefined });
+    const i = new Image();
+    i.onload = () => setS({ aspect: nearestShape(`${i.naturalWidth}:${i.naturalHeight}`, ASPECTS.map((a) => a.id)) as CinemaSettings["aspect"] });
+    i.src = pic.url;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, st.videoStart]);
   const [sheet, setSheet] = useState(false);
   const [leftW, setLeftW] = usePanelSize("cinema-left", 320, 260, 560);
   const [preview, setPreview] = useState<string>("");
@@ -167,7 +180,7 @@ export default function CinemaStudio() {
         prev: prevShot,
         firstFrameUrl: prevShot?.resultUrl || firstRef?.dataUrl,
         lastFrameUrl: endRef?.dataUrl,
-        media: [...firstPick.map((r) => ({ role: "first" as const, url: r.url })), ...refPicks.map((r) => ({ role: "ref" as const, url: r.url }))],
+        media: [...firstPick.map((r) => ({ role: "first" as const, url: r.url, native: r.native, must: true })), ...refPicks.map((r) => ({ role: "ref" as const, url: r.url, native: r.native }))],
         extendBack: extend.back,
         extendForward: extend.fwd,
         plan,
@@ -294,6 +307,7 @@ export default function CinemaStudio() {
                 <span className="w-20 shrink-0 font-semibold text-w60">First frame</span>
                 <RefPicker refs={firstPick} onChange={setFirstPick} max={1} label="First frame" drop="down" imagesOnly />
               </div>
+              {firstPick[0] && <p className="text-w50">Your video starts from “{firstPick[0].name}”. Describe what moves, then generate.</p>}
             </div>
             <div className="shrink-0 rounded-12 bg-w5 px-3 py-2 relative">
               <span className="block text-12 text-w50 font-semibold">3 · Model</span>

@@ -1,3 +1,5 @@
+import { artifactDownloads, inArtifact } from "./artifact";
+
 export const uid = (p = "id") => `${p}_${Math.random().toString(36).slice(2, 9)}${Date.now().toString(36).slice(-3)}`;
 
 export function hash(s: string) {
@@ -38,6 +40,12 @@ export function downloadText(name: string, text: string, type = "application/jso
 }
 
 export function downloadBlob(name: string, blob: Blob) {
+  if (inArtifact()) {
+    artifactDownloads()
+      .then((d) => (d ? d.save({ filename: name, data: blob }) : alert("Downloads aren't available in this view.")))
+      .catch(() => alert("The file wasn't saved."));
+    return;
+  }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = name;

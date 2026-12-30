@@ -22,3 +22,12 @@ npm run build        # static site in ./out
 ```
 
 Photos in `public/stock` are free Unsplash images; see `public/stock/CREDITS.md`.
+
+## Starting the app on Windows
+
+Run `start-all.ps1`. It starts the bridge and the app and opens http://127.0.0.1:5181/. In that copy, **Connect Claude** starts the bridge if it is off and connects by itself. On the website copy, paste the bridge token once in Settings.
+`Install autostart.cmd` makes the app open when Windows starts; `Remove autostart.cmd` turns that off.
+
+## The claude.ai artifact
+
+`node artifact/build.mjs <esbuild program> <out folder>` bundles the whole studio as one page, where Claude answers directly. Copy `public/stock` beside it.

@@ -260,6 +260,14 @@ async function refRoute(res, url, body) {
   if (url === "/media/put") {
     // presigned upload (OpenArt): only https URLs, bytes exactly as given
     if (!/^https:\/\//i.test(String(body.signUrl || ""))) return send(res, 400, { error: "signUrl must be https" });
+    if (body.fields) {
+      // a signed form (PixVerse): its fields first, the file last
+      const form = new FormData();
+      for (const [k, v] of Object.entries(body.fields)) form.append(k, String(v));
+      form.append("file", new Blob([buf], { type }), `picture${extOf(type, body.src)}`);
+      const f = await fetch(body.signUrl, { method: "POST", body: form });
+      return send(res, f.ok ? 200 : 502, f.ok ? { ok: true, size: buf.length, type } : { error: `Upload refused (${f.status}): ${(await f.text()).slice(0, 200)}` });
+    }
     const r = await fetch(body.signUrl, { method: "PUT", headers: { "content-type": body.contentType || type }, body: buf });
     return send(res, r.ok ? 200 : 502, r.ok ? { ok: true, size: buf.length, type } : { error: `Upload refused (${r.status}): ${(await r.text()).slice(0, 200)}` });
   }

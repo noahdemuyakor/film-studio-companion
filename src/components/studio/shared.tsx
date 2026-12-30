@@ -1,4 +1,5 @@
 "use client";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useStudio, VAULT_LIMIT, modelById } from "@/lib/store";
 import { routeLocal } from "@/lib/bridge";
@@ -64,6 +65,8 @@ export function ShotCard({ shot, onRerun, onChain, onTimeline, onDelete, onEdit 
   const m = modelById(models, shot.modelId);
   const pf = platforms.find((p) => p.id === shot.platformId);
   const [open, setOpen] = useState(false);
+  const go = useRouter();
+  const still = shot.status === "done" && !!shot.resultUrl && !shot.simulated && !isVideoRef(shot.resultUrl) && m?.kind !== "video";
   return (
     <article className="rounded-16 bg-[#232a2f] border border-w5 p-2 flex flex-col gap-2">
       <Preview shot={shot} />
@@ -82,6 +85,15 @@ export function ShotCard({ shot, onRerun, onChain, onTimeline, onDelete, onEdit 
       )}
       {open && shot.continuity && <p className="px-1 text-10 text-w40 leading-4">Continuity: {shot.continuity}</p>}
       <div className="flex items-center gap-1 text-12 font-semibold px-1 pb-1">
+        {still && (
+          <button
+            onClick={() => (useStudio.getState().set({ videoStart: pickOf(shot) }), go.push("/ai/video/"))}
+            title="Start a video from this picture"
+            className="h-7 px-2.5 rounded-6 bg-white text-dark flex items-center gap-1"
+          >
+            <Film size={12} /> Make video
+          </button>
+        )}
         {onEdit && shot.resultUrl && !shot.simulated && (
           <button onClick={onEdit} title="Say what to change in this picture" className="h-7 px-2.5 rounded-6 bg-w10 hover:bg-w20">Edit</button>
         )}
@@ -306,7 +318,11 @@ export interface PickedRef {
   id: string;
   url: string; // data: URL (uploaded) or https: URL (a render)
   name: string;
+  native?: { platformId: string; id: string }; // where it was made, so that platform can use it directly
 }
+
+/** a finished render as a reference */
+export const pickOf = (s: Shot): PickedRef => ({ id: uid("ref"), url: s.resultUrl!, name: s.title, ...(s.nativeId && s.platformId ? { native: { platformId: s.platformId, id: s.nativeId } } : {}) });
 
 const VIDEO_RE = /\.(mp4|webm|mov|m4v)(\?|#|$)/i;
 /** True when a reference URL points at a video (data: URL or file link). */
@@ -420,7 +436,7 @@ export function RefPicker({
           <p className="text-w50 mb-1">From your renders</p>
           <div className="grid grid-cols-6 gap-1">
             {renders.map((s) => (
-              <button type="button" key={s.id} onClick={() => addAll([{ id: uid("ref"), url: s.resultUrl!, name: s.title }])} className="aspect-square rounded-6 overflow-hidden border border-w10 hover:border-lime">
+              <button type="button" key={s.id} onClick={() => addAll([pickOf(s)])} className="aspect-square rounded-6 overflow-hidden border border-w10 hover:border-lime">
                 <RefThumb url={s.resultUrl!} name={s.title} className="w-full h-full object-cover" />
               </button>
             ))}
@@ -439,7 +455,7 @@ export function RefPicker({
           </div>
         </div>
       )}
-      <p className="text-[10px] text-w40 leading-4">Only use photos of yourself, or of people who agreed. Flick can only use media made on Flick; Pixmax uses the first reference; video references need a model that takes them.</p>
+      <p className="text-[10px] text-w40 leading-4">Only use photos of yourself, or of people who agreed. Pixmax uses the first reference; video references need a model that takes them.</p>
     </div>
   );
   const input = <input ref={file} type="file" accept={accept} multiple={max > 1} hidden onChange={(e) => (upload(e.target.files), (e.target.value = ""))} />;

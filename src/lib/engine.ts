@@ -10,6 +10,7 @@
  */
 import { useStudio } from "./store";
 import { decryptSecret } from "./secure";
+import { artifactClaude, askArtifact, inArtifact } from "./artifact";
 import { refreshClaude, useClaude } from "./claudeAuth";
 import type { CastMember, CinemaSettings, Episode, ModelDef, PromptStyle, Scene, Shot, VaultRef } from "./types";
 import { tempoLabel } from "./presets";
@@ -25,7 +26,7 @@ type Result<T> = { value: T; mode: "live" | "local"; note?: string };
 
 /** The Power Engine is Claude Code on this computer, reached through the local bridge. */
 export function claudeSource(): "claude-code" | "none" {
-  return useStudio.getState().bridgeTokenEnc ? "claude-code" : "none";
+  return inArtifact() || useStudio.getState().bridgeTokenEnc ? "claude-code" : "none";
 }
 
 /** Claude through Claude Code on this computer (your Pro/Max sign-in), via the local bridge's /claude route. */
@@ -50,6 +51,8 @@ async function callClaudeCode(system: string, user: string): Promise<string | nu
 
 /** One Claude call, always through Claude Code. Throws with the reason when Claude can't answer. */
 export async function callClaude(system: string, user: string, _maxTokens = 2000): Promise<string | null> {
+  const direct = await artifactClaude();
+  if (direct) return askArtifact(direct, system, user, useStudio.getState().claudeModel);
   const text = await callClaudeCode(system, user);
   if (text === null) throw new Error("Claude isn't connected: save the local bridge's token in Settings.");
   return text;
@@ -61,7 +64,7 @@ export const claudeFailure = () => `Claude couldn't answer, so nothing was made 
 /** Remember the reason, and bring up the sign-in when that's what is missing. */
 function claudeFailed(e: unknown): string {
   lastFailure = e instanceof Error ? e.message : String(e);
-  void refreshClaude(true).then((s) => s !== "ready" && useClaude.setState({ open: true }));
+  void refreshClaude(true).then((s) => s !== "ready" && s !== "artifact" && useClaude.setState({ open: true }));
   return lastFailure;
 }
 
@@ -274,5 +277,5 @@ export async function generateAdapter(docs: string): Promise<Result<AdapterDraft
 export async function testClaude(): Promise<string> {
   const t = await callClaude("Reply with exactly: Power Engine online.", "ping", 20);
   if (t === null) throw new Error("Claude isn't set up: connect the local bridge below (uses your Claude Code sign-in) or save an API key.");
-  return `${t.trim()} (Claude Code sign-in)`;
+  return `${t.trim()} (${inArtifact() ? "Claude, through this artifact" : "Claude Code sign-in"})`;
 }

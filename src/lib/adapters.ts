@@ -493,13 +493,27 @@ async function flick(pf: Platform, model: string, req: RenderRequest, onLine: Li
     if (!id) throw new Error("Flick didn't start the job");
     return id;
   };
-  // images made on Flick can be passed by their job id; images from elsewhere can't be uploaded through Flick's tools
+  // images made on Flick are passed by their job id
   const onFlick = (m: MediaInput) => (m.native?.platformId === pf.id ? m.native.id : undefined);
-  const refs = (req.media || []).filter((m) => m.role === "ref").map(onFlick).filter(Boolean) as string[];
-  const skipped = (req.media || []).filter((m) => !onFlick(m)).length;
-  if ((req.media || []).some((m) => m.must && !onFlick(m))) throw new Error("Flick can only edit pictures made on Flick. Nothing was spent: choose Google Flow (free) or another platform under Pay with.");
-  if (skipped) onLine(`Flick can only use images made on Flick as references: ${skipped} other image${skipped === 1 ? "" : "s"} left out.`);
-  const first = (req.media || []).filter((m) => m.role === "first").map(onFlick).find(Boolean);
+  // pictures made anywhere else are uploaded to the project first (free)
+  const sent: Record<string, string> = {};
+  for (const m of (req.media || []).filter((x) => !onFlick(x) && usable(x) && !isVideoUrl(x.url!))) {
+    try {
+      onLine("Flick: uploading your picture…");
+      const up = parse<{ media_id?: string; upload_url?: string }>(await call(pf, "create_upload", { project_id, board_name, file_name: "picture.jpg" }));
+      if (!up?.media_id || !up.upload_url) throw new Error("no upload link");
+      await bridgePost("/media/put", { signUrl: up.upload_url, src: m.url });
+      sent[m.url!] = up.media_id;
+    } catch (e) {
+      if (m.must) throw new Error(`Flick didn't take your picture (${e instanceof Error ? e.message : e}). Nothing was spent.`);
+    }
+  }
+  const flickId = (m: MediaInput) => onFlick(m) || sent[m.url || ""];
+  const refs = (req.media || []).filter((m) => m.role === "ref").map(flickId).filter(Boolean) as string[];
+  const skipped = (req.media || []).filter((m) => !flickId(m)).length;
+  if ((req.media || []).some((m) => m.must && !flickId(m))) throw new Error("Flick couldn't use your picture. Nothing was spent: choose another platform under Pay with.");
+  if (skipped) onLine(`Flick couldn't take ${skipped} reference${skipped === 1 ? "" : "s"}: left out.`);
+  const first = (req.media || []).filter((m) => m.role === "first").map(flickId).find(Boolean);
   let job: string;
   if (req.kind === "image") {
     onLine(`Flick: ${model}`);
@@ -553,7 +567,7 @@ async function openart(pf: Platform, model: string, mode: string, req: RenderReq
     const want = req.kind === "image" ? ["image2image"] : refs.some((m) => m.role === "first") ? ["image2video", "element2video"] : ["element2video", "image2video"];
     const hit = want.find((w) => modes.includes(w));
     if (hit) mode = hit;
-    else if (refs.some((m) => m.must)) throw new Error("This model can't edit pictures on OpenArt. Nothing was spent: choose Nano Banana 3.");
+    else if (refs.some((m) => m.must)) throw new Error(req.kind === "video" ? "This model can't start from a picture on OpenArt. Nothing was spent: choose another video model." : "This model can't edit pictures on OpenArt. Nothing was spent: choose Nano Banana 3.");
     else onLine(`OpenArt's ${model} has no image-input mode: rendering from the prompt only.`);
   }
   const key = `${model}|${mode}`;
@@ -1043,21 +1057,33 @@ async function pvBalance(pf: Platform): Promise<number | null> {
 }
 
 /** PixVerse takes its own renders, or files at a public https address (imported first); never local uploads. */
+async function pvUpload(pf: Platform, src: string, media_type: string): Promise<{ operation_id?: string; _text: string }> {
+  const b = await refBytes(src);
+  const ext = b.type.split("/")[1]?.replace("jpeg", "jpg") || "jpg";
+  const file = { file_name: `picture.${ext}`, media_type, mime_type: b.type, size_bytes: b.size };
+  const r = (await mcpRpc(pf, "tools/call", { name: "studio_upload", arguments: { action: "prepare", file } })) as { _meta?: { upload?: { upload_id: string; url: string; fields: Record<string, string> } } };
+  const up = r?._meta?.upload;
+  if (!up) throw new Error(`PixVerse didn't open an upload: ${textOf(r).slice(0, 160)}`);
+  await bridgePost("/media/put", { signUrl: up.url, fields: up.fields, src });
+  return pvCall<{ operation_id?: string }>(pf, "studio_upload", { action: "complete", upload_id: up.upload_id });
+}
+
 async function pvReference(pf: Platform, m: MediaInput, onLine: Line): Promise<{ type: string; id: string } | null> {
   const nat = m.native?.platformId === pf.id ? m.native.id : "";
   if (nat) {
     const [type, id] = nat.includes(":") ? nat.split(":") : [isVideoUrl(m.url || "") ? "video" : "image", nat];
     return { type, id };
   }
-  if (!m.url || !/^https:/.test(m.url)) return null;
+  if (!m.url || !usable(m)) return null;
   const media_type = isVideoUrl(m.url) ? "video" : "image";
   onLine(`PixVerse: importing a ${media_type} reference…`);
-  const imp = await pvCall<{ operation_id?: string }>(pf, "import_url", { url: m.url, media_type, client_request_id: uid() });
+  const imp = /^https:/.test(m.url) ? await pvCall<{ operation_id?: string }>(pf, "import_url", { url: m.url, media_type, client_request_id: uid() }) : await pvUpload(pf, m.url, media_type);
   const op = imp.operation_id || imp._text.match(/operation_id\D{0,6}([\w-]+)/)?.[1];
   if (!op) throw new Error(`PixVerse didn't accept the reference: ${imp._text.slice(0, 160)}`);
   for (let i = 0; i < 40; i++) {
-    const s = await pvCall<{ status?: string; asset_id?: string | number; error?: unknown }>(pf, "import_status", { operation_id: op });
-    if (s.asset_id) return { type: "upload", id: String(s.asset_id) };
+    const s = await pvCall<{ status?: string; asset_id?: string | number; asset?: { asset_id?: string | number }; error?: unknown }>(pf, "import_status", { operation_id: op });
+    const asset = s.asset?.asset_id ?? s.asset_id;
+    if (asset) return { type: "upload", id: String(asset) };
     if (/fail|error/i.test(String(s.status || ""))) {
       const why = (s.error as { message?: string } | undefined)?.message || s._text.slice(0, 120);
       onLine(`PixVerse couldn't fetch a reference (${why}): it was left out.`);
@@ -1083,7 +1109,7 @@ async function pixverse(pf: Platform, model: string, mode: string, req: RenderRe
     const local = !!m.url && !/^https:/.test(m.url) && m.native?.platformId !== pf.id;
     const r = await pvReference(pf, m, onLine);
     if (r) refs.push({ ...r, role: m.role, video: r.type === "video" || isVideoUrl(m.url || "") });
-    else if (m.must) throw new Error("PixVerse can only edit its own pictures or ones at a public web link. Nothing was spent: choose Google Flow (free) or another platform under Pay with.");
+    else if (m.must) throw new Error("PixVerse couldn't take your picture. Nothing was spent: try again, or choose another platform under Pay with.");
     else if (local) skipped++;
   }
   if (skipped)
@@ -1111,7 +1137,7 @@ async function pixverse(pf: Platform, model: string, mode: string, req: RenderRe
       if (vids.length) args.videos = vids.map(({ type, id }) => ({ type, id }));
       if (refs.length > imgs.length + vids.length) onLine(`${pvName(model)} takes up to ${maxImg} images and ${maxVid || 0} videos as references: the rest were left out.`);
     } else {
-      const first = refs.find((r) => !r.video);
+      const first = refs.find((r) => !r.video && r.role === "first") || refs.find((r) => !r.video);
       if (first) args.images = [{ type: first.type, id: first.id }];
       if (refs.some((r) => r.video)) onLine(`${pvName(model)} can't start from a video: video references were left out (use a reference-mode model such as Seedance 2.5 or V6).`);
       if (extra.length) onLine(`${pvName(model)} on PixVerse animates one first frame; pick a model with reference mode (Seedance, Kling O3, Wan 3.0, V6…) to use several references.`);

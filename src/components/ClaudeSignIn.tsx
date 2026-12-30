@@ -2,13 +2,14 @@
 import NextLink from "next/link";
 import { useEffect } from "react";
 import { useStudio } from "@/lib/store";
-import { cancelSignIn, refreshClaude, signInClaude, useClaude, type ClaudeState } from "@/lib/claudeAuth";
+import { cancelSignIn, refreshClaude, signInClaude, connectClaude, useClaude, type ClaudeState } from "@/lib/claudeAuth";
 import { keepConnected, powerUp, powerUpOnce, usePower } from "@/lib/power";
 import { useHydrated } from "./Hydrate";
 
 const TEXT: Record<ClaudeState, [string, string]> = {
   checking: ["Checking Claude…", ""],
   ready: ["Claude is signed in", "Claude Code runs the whole app on your Claude subscription, never an API key: scripts, prompts, breakdowns, planning and the coach."],
+  artifact: ["Power Engine is on", "Claude answers directly in this artifact, using your Claude usage. It asks your permission the first time. Connected platforms and live renders still need the full app and its bridge."],
   "signed-out": ["Claude is signed out", "Sign in once and the whole app powers up: Claude runs it and your platforms reconnect. The sign-in is Claude's own page: this app never sees your password."],
   "not-installed": ["Claude Code isn't installed", "The engine runs through Claude Code on this computer. Install it from claude.com/claude-code, then check again."],
   "bridge-off": ["The local bridge isn't running", "Claude and your platforms connect through it. Run start-bridge.ps1 in the app folder, then check again."],
@@ -16,7 +17,7 @@ const TEXT: Record<ClaudeState, [string, string]> = {
   "old-bridge": ["The bridge needs a restart", "It's running an older version without sign-in. Close it and run start-bridge.ps1 again."],
   "no-token": ["Connect the local bridge first", "Run start-bridge.ps1 in the app folder and save the token it prints in Settings → Local bridge."],
 };
-const good = (s: ClaudeState) => s === "ready";
+const good = (s: ClaudeState) => s === "ready" || s === "artifact";
 
 /** Claude's real state with the one thing to do next. */
 export default function ClaudeSignIn({ onlyWhenNeeded = false }: { onlyWhenNeeded?: boolean }) {
@@ -55,8 +56,9 @@ export default function ClaudeSignIn({ onlyWhenNeeded = false }: { onlyWhenNeede
             {c.state === "signed-out" && <button onClick={signInClaude} className={`${btn} bg-lime text-dark`}>Sign in with Claude</button>}
             {c.state === "ready" && <button disabled={power.busy} onClick={powerUp} className={`${btn} bg-lime text-dark disabled:opacity-50`}>{power.busy ? "Powering up…" : "Power up the platforms"}</button>}
             {c.state === "ready" && <button onClick={signInClaude} className={`${btn} bg-w10`}>Sign in again or switch account</button>}
-            {(c.state === "no-token" || c.state === "bad-token") && <NextLink href="/settings/#bridge" onClick={() => useClaude.setState({ open: false })} className={`${btn} bg-lime text-dark`}>Open bridge settings</NextLink>}
-            <button onClick={() => refreshClaude(true)} className={`${btn} bg-w10`}>Check again</button>
+            {(c.state === "no-token" || c.state === "bad-token" || c.state === "bridge-off") && <button disabled={c.connecting} onClick={connectClaude} className={`${btn} bg-lime text-dark disabled:opacity-50`}>{c.connecting ? "Connecting…" : "Connect Claude"}</button>}
+            {(c.state === "no-token" || c.state === "bad-token") && <NextLink href="/settings/#bridge" onClick={() => useClaude.setState({ open: false })} className={`${btn} bg-w10`}>Open bridge settings</NextLink>}
+            {c.state !== "artifact" && <button onClick={() => refreshClaude(true)} className={`${btn} bg-w10`}>Check again</button>}
           </>
         )}
       </div>
@@ -68,7 +70,7 @@ export default function ClaudeSignIn({ onlyWhenNeeded = false }: { onlyWhenNeede
 export function ClaudeButton() {
   const state = useClaude((s) => s.state);
   return (
-    <button onClick={() => useClaude.setState({ open: true })} title={TEXT[state][0]} className={`h-6 px-2 rounded-6 flex items-center gap-1.5 text-12 font-semibold whitespace-nowrap ${good(state) || state === "checking" ? "bg-panel-2" : "bg-white text-dark"}`}>
+    <button onClick={() => (state === "no-token" || state === "bad-token" || state === "bridge-off" ? void connectClaude() : useClaude.setState({ open: true }))} title={TEXT[state][0]} className={`h-6 px-2 rounded-6 flex items-center gap-1.5 text-12 font-semibold whitespace-nowrap ${good(state) || state === "checking" ? "bg-panel-2" : "bg-white text-dark"}`}>
       <span className={`w-2 h-2 rounded-full ${good(state) ? "bg-lime" : state === "checking" ? "bg-w30" : "bg-pink"}`} />
       {state === "signed-out" ? "Sign in to Claude" : good(state) || state === "checking" ? "Claude" : "Claude is off"}
     </button>

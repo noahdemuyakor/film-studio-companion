@@ -94,6 +94,8 @@ export interface StudioState {
   modelId: string;
   imageModelId: string;
   firstFrame?: string;
+  /** a picture sent to the Video page to start the next video from */
+  videoStart?: { id: string; url: string; name: string; native?: { platformId: string; id: string } };
   endFrame?: string;
   autoChain: boolean;
   refIds: string[];

@@ -6,14 +6,14 @@ import WalletBar from "./WalletBar";
 import SideNav, { SideLinks } from "./SideNav";
 import AutopilotRunner from "./AutopilotRunner";
 import { ClaudeButton, ClaudeDialog } from "./ClaudeSignIn";
-import { useClaude } from "@/lib/claudeAuth";
+import { connectClaude, useClaude } from "@/lib/claudeAuth";
 import { useHydrated } from "./Hydrate";
 import { useStudio } from "@/lib/store";
 
 /** Real engine status for the top bar: is Claude connected, and do Generate buttons spend real credits? */
 function useEngineStatus() {
   const hydrated = useHydrated();
-  const connected = useClaude((s) => s.state === "ready");
+  const connected = useClaude((s) => s.state === "ready" || s.state === "artifact");
   const live = useStudio((s) => s.liveRenders);
   return { hydrated, connected, live };
 }
@@ -21,6 +21,7 @@ function useEngineStatus() {
 function PromoBar({ slim, noLg }: { slim?: boolean; noLg?: boolean }) {
   const [open, setOpen] = useState(true);
   const { hydrated, connected, live } = useEngineStatus();
+  const connecting = useClaude((s) => s.connecting);
   if (!open || !hydrated) return null;
   return (
     <>
@@ -41,9 +42,13 @@ function PromoBar({ slim, noLg }: { slim?: boolean; noLg?: boolean }) {
             : "Sign in with Claude to switch on the Power Engine. Your platforms reconnect by themselves."}
         </p>
         <div className="ml-auto flex items-center gap-3 shrink-0">
-          <NextLink href="/settings/" className="rounded-full bg-white text-dark text-12 font-semibold h-6 px-3 flex items-center">
-            {connected ? "Engine settings" : "Connect Claude"}
-          </NextLink>
+          {connected ? (
+            <NextLink href="/settings/" className="rounded-full bg-white text-dark text-12 font-semibold h-6 px-3 flex items-center">Engine settings</NextLink>
+          ) : (
+            <button onClick={connectClaude} disabled={connecting} className="rounded-full bg-white text-dark text-12 font-semibold h-6 px-3 flex items-center">
+              {connecting ? "Connecting…" : "Connect Claude"}
+            </button>
+          )}
           <button aria-label="Close status bar" onClick={() => setOpen(false)} className="text-white/80">
             <Close size={16} />
           </button>
@@ -53,7 +58,7 @@ function PromoBar({ slim, noLg }: { slim?: boolean; noLg?: boolean }) {
       <header className={`${slim ? "hidden" : "flex"} md:hidden bg-lime text-dark-2 text-14 font-semibold leading-[18px] h-[52px]`}>
         <div className="flex items-start gap-2 mx-3 my-2">
           <Tag size={16} className="mt-0.5 shrink-0" />
-          <span>{connected ? `Claude connected · ${live ? "Live renders spend credits" : "Preview mode, no credits spent"}` : "Connect Claude to switch on the live Power Engine"}</span>
+          {connected ? <span>{`Claude connected · ${live ? "Live renders spend credits" : "Preview mode, no credits spent"}`}</span> : <button onClick={connectClaude} className="text-left underline">{connecting ? "Connecting…" : "Connect Claude to switch on the live Power Engine"}</button>}
         </div>
       </header>
     </>
