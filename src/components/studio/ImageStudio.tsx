@@ -1,12 +1,14 @@
 "use client";
 import NextLink from "next/link";
+import { liveNow } from "@/lib/live";
 import { useState } from "react";
 import { modelById, useStudio, usableModels } from "@/lib/store";
 import { produceShot } from "@/lib/router";
+import MentionBox from "./MentionBox";
 import { imageShapes, imageSizes, nearestShape } from "@/lib/adapters";
 import { unitOf } from "@/lib/accounts";
 import { routeLocal } from "@/lib/bridge";
-import type { Shot } from "@/lib/types";
+import type { Shot, PendingJob } from "@/lib/types";
 import { uid } from "@/lib/util";
 import Scene from "../Scene";
 import { At, Book, ChevronR, Close, Diamond, Expand, Grid, Minus, Plus, Spark } from "../Icons";
@@ -70,6 +72,8 @@ export default function ImageStudio() {
     const x = useStudio.getState().images.find((s) => s.id === id);
     return x?.nativeId && x.platformId ? { native: { platformId: x.platformId, id: x.nativeId } } : {};
   };
+  /** saved with the picture at once, so a reload can still collect it */
+  const keep = (id: string) => (pending: PendingJob) => useStudio.getState().update("images", (v) => v.map((x) => (x.id === id ? { ...x, status: "rendering", pending } : x)));
   const applyEdit = async () => {
     const pic = refs[0];
     if (!pic) return setHint("Add the picture to change first: press Reference, or Edit on one of your images.");
@@ -80,15 +84,18 @@ export default function ImageStudio() {
     const title = `Edit of ${pic.name || "picture"}`.replace(/^(Edit of )+/, "Edit of ").slice(0, 60);
     const temp: Shot = { id: uid("tmp"), title, prompt: text, compiled: "", continuity: "", modelId: model.id, settings, refIds: [], castIds: [], extendBack: 0, extendForward: 0, status: "rendering", seed: 0, credits: price, createdAt: Date.now() };
     st.update("images", (v) => [temp, ...v]);
+    liveNow.add(temp.id);
     const prompt = `Edit the ${refs.length > 1 ? "first attached picture (the others are references for the change)" : "attached picture"}: ${text.trim().replace(/[.\s]+$/, "")}. Keep everything else exactly as it is: the same people and faces, pose, framing, background, light and colours, except where this change needs it.`;
-    const shot = await produceShot({ title, prompt, model, settings, cast: [], refs: [], routeMode: st.routeMode, lockId: st.lockPlatform, fast: true, media: refs.map((r, i) => ({ role: "ref" as const, url: r.url, must: i === 0, ...nativeOf(r.id) })) });
+    const shot = await produceShot({ title, prompt, model, settings, cast: [], refs: [], routeMode: st.routeMode, lockId: st.lockPlatform, fast: true, media: refs.map((r, i) => ({ role: "ref" as const, url: r.url, must: i === 0, ...nativeOf(r.id) })), onJob: keep(temp.id) });
+    liveNow.delete(temp.id);
     useStudio.getState().update("images", (v) => v.map((x) => (x.id === temp.id ? { ...shot, title } : x)));
     if (shot.resultUrl && !shot.simulated) {
       // carry on from the result, so changes can be asked for one after another
       setRefs([{ id: shot.id, url: shot.resultUrl, name: title }]);
       setText("");
       setHint("");
-    } else setHint(shot.error || (shot.simulated ? "Live is off, so nothing was changed. Switch Live on to edit for real." : "No picture came back."));
+    } else if (shot.pending) setHint("Still rendering: it will appear here when it's ready.");
+    else setHint(shot.error || (shot.simulated ? "Live is off, so nothing was changed. Switch Live on to edit for real." : "No picture came back."));
     setBusy(false);
   };
   const generate = async () => {
@@ -118,12 +125,14 @@ export default function ImageStudio() {
       createdAt: Date.now(),
     }));
     st.update("images", (v) => [...temps, ...v]);
+    temps.forEach((t) => liveNow.add(t.id));
     // A locked character joins the image only when the prompt names them or asks for a person; otherwise the prompt's own subject stands alone.
     const wantsPerson = /\b(person|people|man|men|woman|women|girl|boy|child|someone|somebody|character|portrait|face|she|he|her|him|they|actor|actress|model|couple|crowd)\b/i.test(text);
     const cast = st.cast.filter((c) => st.castIds.includes(c.id) && (wantsPerson || new RegExp(`\\b${c.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)));
     await Promise.all(
       temps.map(async (t) => {
-        const shot = await produceShot({ title: t.title, prompt: `${text}${quality === "High" ? ", highly detailed" : ""}`, model, settings, cast, refs: st.vault.filter((r) => st.refIds.includes(r.id)), media: refs.map((r) => ({ role: "ref" as const, url: r.url })) });
+        const shot = await produceShot({ title: t.title, prompt: `${text}${quality === "High" ? ", highly detailed" : ""}`, model, settings, cast, refs: st.vault.filter((r) => st.refIds.includes(r.id)), media: refs.map((r) => ({ role: "ref" as const, url: r.url })), onJob: keep(t.id) });
+        liveNow.delete(t.id);
         useStudio.getState().update("images", (v) => v.map((x) => (x.id === t.id ? { ...shot, title: t.title } : x)));
       }),
     );
@@ -185,10 +194,14 @@ export default function ImageStudio() {
       <div className="fixed md:absolute bottom-3 md:bottom-[18px] left-3 right-3 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[880px] md:max-w-[calc(100%-32px)] z-20">
         <form aria-label="Prompt" onSubmit={(e) => (e.preventDefault(), generate())} className="rounded-16 bg-[#2a3136] border border-w5 p-[10px] flex gap-3 shadow-2xl">
           <div className="flex-1 min-w-0 flex flex-col gap-3">
-          <textarea aria-label="Image prompt" value={text} onChange={(e) => {
-            setText(e.target.value);
+          <MentionBox aria-label="Image prompt" value={text} onValue={(v) => {
+            setText(v);
             if (hint) setHint("");
-          }} placeholder={editing ? "What should change? e.g. make the shirt red, put her in a market at sunset" : "Describe the scene you imagine"} className="w-full h-10 bg-transparent resize-none outline-none text-14 px-1.5 pt-1 placeholder:text-w50" />
+          }} onPick={(x) => {
+            if (x.kind === "cast") {
+              if (!st.castIds.includes(x.id)) st.set({ castIds: [...st.castIds, x.id] });
+            } else if (!st.refIds.includes(x.id)) st.set({ refIds: [...st.refIds, x.id] });
+          }} placeholder={editing ? "What should change? e.g. make the shirt red, put her in a market at sunset" : "Describe the scene you imagine. Type @ to add a character or place."} className="w-full h-10 bg-transparent resize-none outline-none text-14 px-1.5 pt-1 placeholder:text-w50" />
           {hint && <p className="text-12 text-[#ff5c9a] px-1.5">{hint}</p>}
           <div className="flex items-center gap-1.5 flex-wrap">
             <button type="button" aria-pressed={editing} onClick={() => (editing ? (setEditing(false), setRefs([]), setHint("")) : startEdit())} title="Change a picture by saying what you want" className={`h-8 px-2.5 rounded-8 text-14 font-semibold ${editing ? "bg-white text-dark" : "bg-w5"}`}>

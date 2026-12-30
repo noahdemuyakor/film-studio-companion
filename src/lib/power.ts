@@ -60,3 +60,23 @@ export function powerUpOnce() {
   }
   void powerUp();
 }
+
+/** Quiet check every few minutes: re-check connected platforms and retry dropped ones. Ones that need a sign-in wait for you. */
+export async function keepConnected(): Promise<void> {
+  if (usePower.getState().busy) return;
+  const list = useStudio.getState().platforms.filter(
+    (p) => p.enabled && p.mode !== "api" && (p.mcpConfig || p.url || p.command) && (p.status === "connected" || (p.status === "error" && !/sign|auth|approve|timed out|401|403/i.test(p.note || ""))),
+  );
+  if (!list.length) return;
+  usePower.setState({ busy: true });
+  await Promise.all(
+    list.map(async (p) => {
+      try {
+        await connect(p, () => {});
+      } catch (e) {
+        patch(p.id, { status: "error", note: e instanceof Error ? e.message : String(e) });
+      }
+    }),
+  );
+  usePower.setState({ busy: false });
+}

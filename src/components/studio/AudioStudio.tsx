@@ -5,7 +5,9 @@ import { uid } from "@/lib/util";
 import Scene from "../Scene";
 import { Bars, Book, ChevronR, Folder, Image as ImageIcon, Minus, Music, Plus, Sliders, Wave } from "../Icons";
 import { Select } from "../ui";
-import { ACCENT_OPTIONS, hasAccents, audioPlatforms, audioSeconds, listVoices, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
+import { designId } from "@/lib/aistudio";
+import { encryptSecret } from "@/lib/secure";
+import { AI_STUDIO, ACCENT_OPTIONS, hasAccents, audioPlatforms, audioSeconds, listVoices, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
 import { ResizeHandle, usePanelSize } from "../Resize";
 
 type Take = { id: string; text: string; voice: string; castId?: string; rate: number; pitch: number; at: number; url?: string; seconds?: number; platform?: string };
@@ -46,6 +48,12 @@ export default function AudioStudio() {
   const [pVoices, setPVoices] = useState<Voice[]>([]);
   const [pVoice, setPVoice] = useState("");
   const [accent, setAccent] = useState("");
+  // Google AI Studio: any accent in your own words, and how it should sound
+  const ai = engine === AI_STUDIO.id;
+  const [anyAccent, setAnyAccent] = useState("");
+  const [gender, setGender] = useState("female");
+  const [style, setStyle] = useState("");
+  const [key, setKey] = useState("");
   const [quote, setQuote] = useState<number | null>(null);
   const [busy, setBusy] = useState("");
   useEffect(() => {
@@ -77,13 +85,15 @@ export default function AudioStudio() {
   const generate = async () => {
     if (!script.trim()) return;
     if (enginePf) {
-      if (!st.liveRenders) return setBusy("Live mode is off: switch it on to record real voiceovers (this spends credits), or pick “This device” for a free preview.");
-      const vo = pVoices.find((v) => v.id === pVoice);
+      if (!ai && !st.liveRenders) return setBusy("Live mode is off: switch it on to record real voiceovers (this spends credits), or pick “This device” for a free preview.");
+      const custom = ai && anyAccent.trim();
+      const vo = custom ? { name: `${anyAccent.trim()} ${gender}` } : pVoices.find((v) => v.id === pVoice);
+      const voiceId = custom ? designId(gender, anyAccent, style) : pVoice;
       setBusy(`Recording on ${enginePf.name}…`);
       try {
         for (let k = 0; k < batch; k++) {
-          const r = await makeVoice(enginePf, [{ text: script, voiceId: pVoice, voiceName: vo?.name }], Math.ceil((quote ?? 30) * 1.5) + 2, setBusy);
-          const take: Take = { id: uid("take"), text: script, voice: vo?.name || pVoice, castId, rate: 1, pitch: 1, at: Date.now(), url: r.url, seconds: r.seconds || (await audioSeconds(r.url)), platform: enginePf.name };
+          const r = await makeVoice(enginePf, [{ text: script, voiceId, voiceName: vo?.name }], Math.ceil((quote ?? 30) * 1.5) + 2, setBusy, ai ? style : "");
+          const take: Take = { id: uid("take"), text: script, voice: vo?.name || voiceId, castId, rate: 1, pitch: 1, at: Date.now(), url: r.url, seconds: r.seconds || (await audioSeconds(r.url)), platform: enginePf.name };
           setTakes((v) => [take, ...v]);
           if (k === 0) speak(take);
         }
@@ -160,12 +170,38 @@ export default function AudioStudio() {
           </div>
           {enginePf && (
             <div className="flex items-center gap-1.5">
-              {hasAccents(enginePf) && <Select label="Voice accent" value={accent} onChange={setAccent} options={ACCENT_OPTIONS} className="text-12 w-28" />}
+              {hasAccents(enginePf) && !ai && <Select label="Voice accent" value={accent} onChange={setAccent} options={ACCENT_OPTIONS} className="text-12 w-28" />}
               <Select label="Platform voice" value={pVoice} onChange={setPVoice} options={pVoices.map((v) => ({ id: v.id, label: `${v.name}${v.accent ? ` · ${v.accent}` : ""}` }))} className="text-12 flex-1 min-w-0" />
               <button aria-label="Play voice sample" onClick={() => { const u = pVoices.find((v) => v.id === pVoice)?.preview; if (u) { player.current?.pause(); player.current = new Audio(u); player.current.play().catch(() => {}); } }} className="w-7 h-7 rounded-6 bg-w10">▶</button>
             </div>
           )}
-          {enginePf && <span className="text-w50">{quote !== null ? `${quote * batch} credits for ${batch} take${batch > 1 ? "s" : ""}` : "Type a script to see the price"}</span>}
+          {ai && (
+            <>
+              <input aria-label="Any accent" value={anyAccent} onChange={(e) => setAnyAccent(e.target.value)} placeholder="Any accent, e.g. Ghanaian English, Scottish" className="h-8 rounded-6 bg-w10 px-2 outline-none placeholder:text-w40" />
+              <input aria-label="How it should sound" value={style} onChange={(e) => setStyle(e.target.value)} placeholder="How it should sound, e.g. calm, warm, slow" className="h-8 rounded-6 bg-w10 px-2 outline-none placeholder:text-w40" />
+              {anyAccent.trim() && <Select label="Voice gender" value={gender} onChange={setGender} options={[{ id: "female", label: "Female voice" }, { id: "male", label: "Male voice" }]} className="text-12" />}
+              <span className="text-w50">{anyAccent.trim() ? "A new voice is designed for this accent, then reused." : "Free, within Google's limits."}</span>
+            </>
+          )}
+          {enginePf && !ai && <span className="text-w50">{quote !== null ? `${quote * batch} credits for ${batch} take${batch > 1 ? "s" : ""}` : "Type a script to see the price"}</span>}
+          {!st.aiStudioKeyEnc ? (
+            <form
+              className="flex gap-1.5"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!key.trim()) return;
+                st.set({ aiStudioKeyEnc: await encryptSecret(key.trim()) });
+                setKey("");
+                setEngine(AI_STUDIO.id);
+              }}
+            >
+              <input type="password" autoComplete="off" aria-label="Google AI Studio API key" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste your free AI Studio key" className="min-w-0 flex-1 h-8 rounded-6 bg-w10 px-2 outline-none placeholder:text-w40" />
+              <button className="h-8 px-2.5 rounded-6 bg-white text-dark font-semibold">Save</button>
+            </form>
+          ) : (
+            ai && <button onClick={() => (st.set({ aiStudioKeyEnc: undefined, aiVoices: {} }), setEngine(""))} className="self-start text-[11px] text-w50 underline">Remove AI Studio key</button>
+          )}
+          {!st.aiStudioKeyEnc && <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-[11px] text-lime underline">Get a free key from Google AI Studio</a>}
           {busy && <span className="text-[11px] text-[#ffb347]">{busy}</span>}
         </div>
         <div className="shrink-0 rounded-12 bg-w5 px-3 py-2.5 grid grid-cols-2 gap-2">

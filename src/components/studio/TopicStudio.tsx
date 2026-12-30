@@ -1,4 +1,5 @@
 "use client";
+import { hoverPlay } from "@/lib/play";
 import NextLink from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStudio, modelById, usableModels } from "@/lib/store";
@@ -714,7 +715,7 @@ function SceneRow({
     <li className="rounded-12 bg-w5 p-2 flex gap-3">
       <div className={`relative shrink-0 rounded-8 overflow-hidden bg-black/30 ${aspect === "9:16" ? "w-[90px] aspect-[9/16]" : "w-[180px] aspect-video"}`}>
         {s.videoUrl ? (
-          <video src={s.videoUrl} muted loop playsInline onMouseEnter={(e) => e.currentTarget.play()} onMouseLeave={(e) => e.currentTarget.pause()} className="w-full h-full object-cover" />
+          <video src={s.videoUrl} loop playsInline controls onMouseEnter={(e) => hoverPlay(e.currentTarget)} onMouseLeave={(e) => e.currentTarget.pause()} className="w-full h-full object-cover" />
         ) : s.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={s.imageUrl} alt={`Scene ${i + 1}`} className="w-full h-full object-cover" />

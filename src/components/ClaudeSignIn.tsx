@@ -3,7 +3,7 @@ import NextLink from "next/link";
 import { useEffect } from "react";
 import { useStudio } from "@/lib/store";
 import { cancelSignIn, refreshClaude, signInClaude, useClaude, type ClaudeState } from "@/lib/claudeAuth";
-import { powerUp, powerUpOnce, usePower } from "@/lib/power";
+import { keepConnected, powerUp, powerUpOnce, usePower } from "@/lib/power";
 import { useHydrated } from "./Hydrate";
 
 const TEXT: Record<ClaudeState, [string, string]> = {
@@ -96,7 +96,10 @@ export function ClaudeDialog() {
   // signed in: bring the rest of the engine up without being asked
   const ready = useClaude((s) => s.state === "ready");
   useEffect(() => {
-    if (hydrated && ready) powerUpOnce();
+    if (!hydrated || !ready) return;
+    powerUpOnce();
+    const id = setInterval(() => void keepConnected(), 10 * 60 * 1000);
+    return () => clearInterval(id);
   }, [hydrated, ready]);
   useEffect(() => {
     if (!open) return;

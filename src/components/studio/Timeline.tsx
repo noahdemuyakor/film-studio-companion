@@ -1,7 +1,9 @@
 "use client";
+import { DRAMA_SHAPES } from "@/lib/drama";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStudio } from "@/lib/store";
 import type { Clip, TrackId } from "@/lib/types";
+import { timelineXml } from "@/lib/handoff";
 import { artGradient, clamp, downloadBlob, downloadText, fmtTime, uid } from "@/lib/util";
 import { ChevronD, Download, Film, Mic, Music, Pause, Play, Plus, Trash, Wave } from "../Icons";
 import { Select } from "../ui";
@@ -32,6 +34,22 @@ function srtTime(s: number) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")},${String(ms % 1000).padStart(3, "0")}`;
 }
 
+/** A video or sound that follows the playhead: starts and stops with it, and jumps when the two drift apart. */
+function Synced({ kind, src, at, playing, muted, volume = 1, className }: { kind: "video" | "audio"; src: string; at: number; playing: boolean; muted?: boolean; volume?: number; className?: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const m = ref.current;
+    if (!m) return;
+    m.volume = volume;
+    const want = m.duration ? at % m.duration : at;
+    if (Math.abs(m.currentTime - want) > (playing ? 0.35 : 0.05)) m.currentTime = want;
+    if (!playing) m.pause();
+    else if (m.paused) m.play().catch(() => {});
+  });
+  const Tag = kind as "video";
+  return <Tag ref={ref} src={src} muted={muted} loop playsInline preload="auto" className={className} />;
+}
+
 export default function Timeline({ docked = true }: { docked?: boolean }) {
   const clips = useStudio((s) => s.clips);
   const set = useStudio((s) => s.set);
@@ -46,7 +64,10 @@ export default function Timeline({ docked = true }: { docked?: boolean }) {
   const [monW, setMonW] = usePanelSize("timeline-monitor", 220, 160, 480);
   const [rendering, setRendering] = useState(0);
   const [mp4, setMp4] = useState<{ busy: boolean; url?: string; err?: string }>({ busy: false });
-  const [aspect, setAspect] = useState<"16:9" | "9:16" | "1:1">("16:9");
+  // follows the open episode's shape until another is picked here
+  const episodeShape = useStudio((s) => s.episodes.find((e) => e.id === s.activeEpisode)?.aspect);
+  const [picked, setAspect] = useState("");
+  const aspect = picked || episodeShape || "16:9";
   /** the real cut: clips with media, narration/music/SFX at their times, captions burned in, stitched by the bridge */
   const exportMp4 = async () => {
     const st = useStudio.getState();
@@ -64,7 +85,7 @@ export default function Timeline({ docked = true }: { docked?: boolean }) {
       const res = await fetch(`${st.bridgeUrl}/export`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(await bridgeHeaders()) },
-        body: JSON.stringify({ name: "final-cut", aspect, clips: vids.map((c) => ({ url: c.url, duration: c.duration })), audio, subtitles: subs, burnSubtitles: burn }),
+        body: JSON.stringify({ name: "final-cut", aspect, clips: vids.map((c) => ({ url: c.url, duration: c.duration })), audio, clipSound: !spoken, subtitles: subs, burnSubtitles: burn }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `Bridge ${res.status}`);
@@ -98,6 +119,8 @@ export default function Timeline({ docked = true }: { docked?: boolean }) {
 
   const at = (track: TrackId, t: number) => clips.find((c) => c.track === track && t >= c.start && t < c.start + c.duration);
   const vClip = at("video", time);
+  // recorded lines replace the voices inside the shots, here and in the export
+  const spoken = clips.some((c) => c.track === "dialogue" && c.url);
   const sub = at("dialogue", time)?.subtitle || at("dialogue", time)?.label.replace(/^[A-Z ]+:\s*/, "") || vClip?.subtitle;
   const selClip = clips.find((c) => c.id === sel);
   const patch = (id: string, p: Partial<Clip>) => update("clips", (v) => v.map((c) => (c.id === id ? { ...c, ...p } : c)));
@@ -232,16 +255,19 @@ export default function Timeline({ docked = true }: { docked?: boolean }) {
           <button onClick={exportEdl} className="h-7 px-2 rounded-6 bg-w5 flex items-center gap-1">
             <Download size={12} /> Edit list
           </button>
+          <button onClick={() => downloadText("final-cut.xml", timelineXml(clips, aspect), "application/xml")} title="Timeline for Premiere Pro or DaVinci Resolve. Put your downloaded clips beside it and relink them when asked. Clips with no media become markers." className="h-7 px-2 rounded-6 bg-w5">
+            Premiere / Resolve
+          </button>
           <button onClick={exportSrt} className="h-7 px-2 rounded-6 bg-w5">
             .srt
           </button>
           <button disabled={!!rendering} onClick={renderWebm} title="Colour placeholders with labels and subtitles, made in the browser" className="h-7 px-2 rounded-6 bg-w5">
             {rendering ? `Rendering ${rendering}%` : "Animatic"}
           </button>
-          <select aria-label="Export aspect ratio" value={aspect} onChange={(e) => setAspect(e.target.value as "16:9")} className="h-7 rounded-6 bg-w5 px-1 outline-none">
-            <option value="16:9">16:9</option>
-            <option value="9:16">9:16</option>
-            <option value="1:1">1:1</option>
+          <select aria-label="Export aspect ratio" value={aspect} onChange={(e) => setAspect(e.target.value)} className="h-7 rounded-6 bg-w5 px-1 outline-none">
+            {DRAMA_SHAPES.map((o) => (
+              <option key={o.id} value={o.id}>{o.id}</option>
+            ))}
           </select>
           <button disabled={mp4.busy} onClick={exportMp4} title="Your real clips, voice and music, with captions, as an MP4 (made by the local bridge)" className="h-7 px-2 rounded-6 bg-white text-dark font-semibold disabled:opacity-60">
             {mp4.busy ? "Exporting…" : "Export MP4"}
@@ -265,12 +291,16 @@ export default function Timeline({ docked = true }: { docked?: boolean }) {
           <div className="relative aspect-video rounded-8 overflow-hidden" style={{ background: vClip ? artGradient(vClip.seed) : "#000" }}>
             {vClip?.url &&
               (/\.(mp4|webm|mov)(\?|#|$)/i.test(vClip.url) || /\/videos?\//.test(vClip.url) ? (
-                <video key={vClip.url} src={vClip.url} muted playsInline autoPlay={playing} className="absolute inset-0 w-full h-full object-cover" />
+                <Synced key={vClip.id} kind="video" src={vClip.url} at={time - vClip.start} playing={playing} muted={spoken} className="absolute inset-0 w-full h-full object-cover" />
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={vClip.url} alt={vClip.label} className="absolute inset-0 w-full h-full object-cover" />
               ))}
             {vClip && <span className="absolute left-1.5 top-1 text-[10px] font-semibold drop-shadow">{vClip.label}</span>}
+            {(["dialogue", "sfx", "music"] as TrackId[]).map((t) => {
+              const c = at(t, time);
+              return c?.url ? <Synced key={c.id} kind="audio" src={c.url} at={time - c.start} playing={playing} volume={t === "music" ? 0.25 : 1} /> : null;
+            })}
             {burn && sub && <span className="absolute inset-x-2 bottom-1.5 text-center text-[10px] font-semibold bg-black/60 rounded-[3px] px-1 leading-4">{sub}</span>}
           </div>
           {selClip ? (

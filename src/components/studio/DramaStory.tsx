@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
-import { adaptScript, DRAMA_STYLES, dramaStories, fixScript, planSeason, shapeIdea, writeEpisode, type DramaStory as Story } from "@/lib/drama";
+import { adaptScript, DRAMA_SHAPES, DRAMA_STYLES, dramaStories, fixScript, planSeason, shapeIdea, writeEpisode, type DramaStory as Story } from "@/lib/drama";
 import { checkScript, splitEpisodes } from "@/lib/dramaCheck";
 import { readScriptFile, SCRIPT_ACCEPT } from "@/lib/scriptImport";
 import { useStudio } from "@/lib/store";
@@ -128,6 +128,15 @@ export default function DramaStory({ ep, busy, setBusy, setMsg, newProject, open
   };
   const check = ep?.script.trim() ? checkScript(ep.script, secondsOf(ep)) : null;
 
+  // shown first, before any story exists, so it is never hidden
+  const shape = (
+    <div className="flex flex-wrap items-center gap-1.5 text-12">
+        <span className="text-w60">Aspect ratio</span>
+        {DRAMA_SHAPES.map((s) => (
+          <button key={s.id} title={s.hint} aria-pressed={(ep?.aspect || "9:16") === s.id} onClick={() => (ep ? patchById(ep.id, { aspect: s.id }) : newProject({ aspect: s.id }))} className={pill((ep?.aspect || "9:16") === s.id)}>{s.label}</button>
+        ))}
+    </div>
+  );
   const settings = (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-12">
       <span className="flex flex-wrap items-center gap-1.5">
@@ -153,6 +162,7 @@ export default function DramaStory({ ep, busy, setBusy, setMsg, newProject, open
             <h2 className="text-18 font-bold flex-1">Do you already have an idea?</h2>
             {(ep?.script.trim() || season) && <button onClick={() => setPath("")} className="text-12 text-w50 hover:text-white">Back to my episode</button>}
           </div>
+          {shape}
           <div className="grid sm:grid-cols-3 gap-2">
             {([["help", "Help me come up with one", "Claude suggests five stories"], ["idea", "I have an idea", "One line is enough"], ["script", "I have a finished script", "Upload it or paste it"]] as const).map(([id, t, d]) => (
               <button key={id} disabled={!!busy} onClick={() => (setPath(id), setStory(null), setStories([]))} className={`rounded-12 p-3 text-left disabled:opacity-60 ${path === id ? "bg-white text-dark" : "bg-w5 hover:bg-w10"}`}>
@@ -227,6 +237,7 @@ export default function DramaStory({ ep, busy, setBusy, setMsg, newProject, open
               <textarea value={season[k]} onChange={(e) => editSeason({ [k]: e.target.value })} rows={3} className="rounded-8 bg-black/20 p-2 text-13 outline-none resize-y" />
             </label>
           ))}
+          {shape}
           {settings}
           <ol className="flex flex-col gap-2">
             {season.plan.map((p, i) => {

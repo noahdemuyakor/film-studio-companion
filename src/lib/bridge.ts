@@ -3,9 +3,10 @@
  * Universal Platform Bridge: MCP client (remote over HTTP/SSE, local stdio through the companion bridge),
  * CLI subprocess bridge, API submit→poll→fetch worker, live credit ledger and the Claude credit router.
  */
+import { uncounted } from "./accounts";
 import { useStudio } from "./store";
 import { decryptSecret } from "./secure";
-import type { LedgerEntry, McpTool, MediaInput, ModelDef, Platform, RouteMode, RoutePlan } from "./types";
+import type { LedgerEntry, McpTool, MediaInput, ModelDef, Platform, RouteMode, RoutePlan, PendingJob } from "./types";
 import { getPath, uid } from "./util";
 import { estimateCost } from "./router";
 import { callClaude, claudeSource } from "./engine";
@@ -285,14 +286,16 @@ export async function syncBalance(pf: Platform): Promise<number | null> {
 
 /* ------------------------------ Credit router ------------------------------ */
 
-export function routeLocal(model: ModelDef, mode: RouteMode, lockId: string, platforms: Platform[], duration = 5, resolution?: string): RoutePlan {
+export function routeLocal(model: ModelDef, mode: RouteMode, lockId: string, platforms: Platform[], duration = 5, resolution?: string, needsRefs = false): RoutePlan {
+  // Vids' picture tool picks its own Nano Banana version and takes words only, so it runs one just when chosen by hand
+  const skip = (pf: Platform) => pf.adapter === "vids" && /^nano-banana/.test(model.id) && (needsRefs || mode !== "lock" || lockId !== pf.id);
   const alternatives = platforms
-    .filter((pf) => pf.enabled && pf.models[model.id] !== undefined)
+    .filter((pf) => pf.enabled && pf.models[model.id] !== undefined && !skip(pf))
     .map((pf) => {
       // this platform's price at the chosen length and resolution
       const cost = estimateOn(pf, model.id, model.kind, duration, resolution) ?? 0;
-      const ok = cost === 0 || pf.balance - cost >= pf.threshold;
-      return { platformId: pf.id, cost, ok, why: ok ? `${pf.balance} credits available` : `only ${pf.balance} credits (reserve ${pf.threshold})` };
+      const ok = cost === 0 || uncounted(pf) || pf.balance - cost >= pf.threshold;
+      return { platformId: pf.id, cost, ok, why: ok ? (uncounted(pf) ? "clip count not entered" : `${pf.balance} credits available`) : `only ${pf.balance} credits (reserve ${pf.threshold})` };
     })
     .sort((a, b) => {
       if (a.ok !== b.ok) return a.ok ? -1 : 1;
@@ -311,7 +314,7 @@ export function routeLocal(model: ModelDef, mode: RouteMode, lockId: string, pla
     const locked = alternatives.find((a) => a.platformId === lockId);
     if (locked?.ok) return { platformId: lockId, cost: locked.cost, reason: `You chose ${name(lockId)} (${locked.cost} cr)`, failover: false, alternatives };
     const other = pf?.enabled && !locked ? alternatives.find((a) => a.ok && platforms.find((x) => x.id === a.platformId)?.status === "connected") : undefined;
-    if (other) return { platformId: other.platformId, cost: other.cost, reason: `${pf!.name} doesn't have ${model.name}: ${name(other.platformId)} runs it (${other.cost} cr)`, failover: true, alternatives };
+    if (other) return { platformId: other.platformId, cost: other.cost, reason: `${pf!.name} can't run this one: ${name(other.platformId)} runs it (${other.cost} cr)`, failover: true, alternatives };
     const blocked = !pf
       ? "The platform you chose no longer exists — pick another under “Pay with”."
       : !pf.enabled
@@ -332,19 +335,19 @@ async function withQuote(plan: RoutePlan, model: ModelDef, duration: number, res
   if (!pf) return plan;
   const q = await quoteOn(pf, model.id, model.kind, duration, resolution);
   if (q === null || q === plan.cost) return plan;
-  const ok = pf.balance - q >= pf.threshold;
+  const ok = uncounted(pf) || pf.balance - q >= pf.threshold;
   const alternatives = plan.alternatives.map((a) => (a.platformId === pf.id ? { ...a, cost: q, ok } : a));
   if (!ok)
     return { ...plan, cost: q, alternatives, platformId: null, blocked: `${pf.name} quotes ${q} credits at this resolution and length; it has ${pf.balance} and you keep ${pf.threshold} in reserve — lower the resolution or length, or pick another platform.`, reason: `${pf.name} quote: ${q} cr` };
   return { ...plan, cost: q, alternatives, reason: `${plan.reason.replace(/\(\d+ cr\)/, "")}(${q} cr, ${pf.name}'s own quote)` };
 }
 
-export async function planRoute(model: ModelDef, mode: RouteMode, lockId: string, duration = 5, resolution?: string): Promise<RoutePlan> {
+export async function planRoute(model: ModelDef, mode: RouteMode, lockId: string, duration = 5, resolution?: string, needsRefs = false): Promise<RoutePlan> {
   const st = useStudio.getState();
   // refresh live balances first, where a platform exposes them
   await Promise.all(st.platforms.filter((p) => p.enabled && p.status === "connected").map(syncBalance));
   const fresh = useStudio.getState().platforms;
-  const local = await withQuote(routeLocal(model, mode, lockId, fresh, duration, resolution), model, duration, resolution);
+  const local = await withQuote(routeLocal(model, mode, lockId, fresh, duration, resolution, needsRefs), model, duration, resolution);
   const t0 = performance.now();
   // a platform the person chose (or a blocked choice) needs no Claude call: there is nothing to decide
   if (claudeSource() === "none" || local.alternatives.length < 2 || mode === "lock" || local.blocked) {
@@ -370,7 +373,7 @@ export async function planRoute(model: ModelDef, mode: RouteMode, lockId: string
 }
 
 /** Run a render through a platform. Returns the asset URL or marks the result as a preview. */
-export async function executeOnPlatform(pf: Platform, model: ModelDef, controls: Record<string, unknown>, payload: unknown, cost: number, onLine?: (l: string) => void): Promise<{ url?: string; simulated: boolean; nativeId?: string; charged?: number }> {
+export async function executeOnPlatform(pf: Platform, model: ModelDef, controls: Record<string, unknown>, payload: unknown, cost: number, onLine?: (l: string) => void, onJob?: (p: PendingJob) => void): Promise<{ url?: string; simulated: boolean; nativeId?: string; charged?: number }> {
   const st = useStudio.getState();
   let url: string | undefined;
   let simulated = true;
@@ -382,7 +385,7 @@ export async function executeOnPlatform(pf: Platform, model: ModelDef, controls:
       const c = controls as { prompt?: string; aspect_ratio?: string; duration?: number; resolution?: string; media?: MediaInput[] };
       const out = await renderOn(
         pf,
-        { modelId: model.id, kind: model.kind, prompt: String(c.prompt || ""), aspect: c.aspect_ratio || "16:9", duration: Number(c.duration) || 5, resolution: c.resolution, maxCredits: Math.ceil(cost * 1.5) + 5, media: c.media || [] },
+        { modelId: model.id, kind: model.kind, prompt: String(c.prompt || ""), aspect: c.aspect_ratio || "16:9", duration: Number(c.duration) || 5, resolution: c.resolution, maxCredits: Math.ceil(cost * 1.5) + 5, media: c.media || [], onJob },
         onLine,
       );
       url = out.url;

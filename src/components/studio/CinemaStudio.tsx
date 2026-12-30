@@ -1,10 +1,14 @@
 "use client";
 import NextLink from "next/link";
+import { liveNow } from "@/lib/live";
 import { useState } from "react";
 import { modelById, useStudio, usableModels } from "@/lib/store";
 import { APERTURES, ASPECTS, CAMERAS, FOCALS, GENRES, LENSES, LIGHTING, MOVES, tempoLabel } from "@/lib/presets";
 import { produceShot } from "@/lib/router";
 import { compilePrompt, continuity } from "@/lib/engine";
+import { actingText, paletteText } from "@/lib/presets";
+import MentionBox, { type Mention } from "./MentionBox";
+import { ActingPicker, PalettePicker } from "./LookPickers";
 import { planRoute, type PreflightLine } from "@/lib/bridge";
 import type { CinemaSettings, RoutePlan, Shot } from "@/lib/types";
 import { fileToDataUrl, uid } from "@/lib/util";
@@ -118,6 +122,16 @@ export default function CinemaStudio() {
   const firstRef = st.vault.find((r) => r.id === st.firstFrame);
   const endRef = st.vault.find((r) => r.id === st.endFrame);
 
+  const picked = st.cast.filter((x) => st.castIds.includes(x.id));
+  /** the director's notes, added to what was typed */
+  const direction = [...picked.map((x) => actingText(x.name, s.acting?.[x.id])), paletteText(s.palette)].filter(Boolean).join(". ");
+  const directed = () => [st.prompt.trim().replace(/\.$/, ""), direction].filter(Boolean).join(". ");
+  const tag = (m: Mention) => {
+    if (m.kind === "cast") {
+      if (!st.castIds.includes(m.id)) st.set({ castIds: [...st.castIds, m.id] });
+    } else if (!st.refIds.includes(m.id)) st.set({ refIds: [...st.refIds, m.id] });
+  };
+
   const run = async (plan?: RoutePlan) => {
     setBusy(true);
     setPanel("history");
@@ -141,10 +155,11 @@ export default function CinemaStudio() {
       createdAt: Date.now(),
     };
     st.update("shots", (v) => [placeholder, ...v]);
+    liveNow.add(tempId);
     const shot = await produceShot(
       {
         title: placeholder.title,
-        prompt: st.prompt,
+        prompt: directed(),
         model,
         settings: { ...s, duration: s.duration },
         cast: st.cast.filter((c) => st.castIds.includes(c.id)),
@@ -156,10 +171,12 @@ export default function CinemaStudio() {
         extendBack: extend.back,
         extendForward: extend.fwd,
         plan,
+        onJob: (pending) => useStudio.getState().update("shots", (v) => v.map((x) => (x.id === tempId ? { ...x, pending } : x))),
       },
       (status, partial) => useStudio.getState().update("shots", (v) => v.map((x) => (x.id === tempId ? { ...x, status, ...partial } : x))),
     );
-    useStudio.getState().update("shots", (v) => v.map((x) => (x.id === tempId ? shot : x)));
+    liveNow.delete(tempId);
+    useStudio.getState().update("shots", (v) => v.map((x) => (x.id === tempId ? { ...shot, prompt: placeholder.prompt } : x)));
     if (st.autoChain && shot.status === "done") useStudio.getState().set({ firstFrame: shot.id });
     setBusy(false);
   };
@@ -179,7 +196,7 @@ export default function CinemaStudio() {
     setPreview("Claude is compiling…");
     try {
       const cont = await continuity(st.cast.filter((c) => st.castIds.includes(c.id)), st.vault.filter((r) => st.refIds.includes(r.id)), s, prevShot);
-      const c = await compilePrompt(st.prompt, s, model, cont.value);
+      const c = await compilePrompt(directed(), s, model, cont.value);
       setPreview(`Claude → ${model.name}\n\n${c.value}`);
     } catch (e) {
       setPreview(e instanceof Error ? e.message : String(e));
@@ -209,11 +226,12 @@ export default function CinemaStudio() {
           <>
             <div className="shrink-0 rounded-12 bg-w5 p-3">
               <p className="text-14 font-semibold">1 · Describe the shot</p>
-              <textarea
+              <MentionBox
                 aria-label="Prompt"
                 value={st.prompt}
-                onChange={(e) => st.set({ prompt: e.target.value })}
-                placeholder="Describe the shot you want — e.g. “Maya walks the pier at golden hour, scanning the boats”. Claude adds camera, lens and continuity details."
+                onValue={(v) => st.set({ prompt: v })}
+                onPick={tag}
+                placeholder="Describe the shot. Type @ to add a character, place or prop."
                 className="mt-2 w-full h-[84px] bg-transparent resize-none outline-none text-14 leading-5 placeholder:text-w50"
               />
               <div className="flex gap-1.5">
@@ -240,6 +258,14 @@ export default function CinemaStudio() {
                 })}
               </div>
               <p className="mt-1.5 text-[11px] text-w50">{s.camera} · {s.lens} · {s.lighting} · {s.moves.map((m) => m.type).join(" + ")}</p>
+            </div>
+            <div className="shrink-0 rounded-12 bg-w5 p-3 flex flex-col gap-2">
+              <p className="text-12 text-w50 font-semibold">Colour look</p>
+              <PalettePicker value={s.palette} onChange={(v) => setS({ palette: v })} />
+              {picked.length > 0 && <p className="text-12 text-w50 font-semibold mt-1">Acting</p>}
+              {picked.map((x) => (
+                <ActingPicker key={x.id} name={x.name} value={s.acting?.[x.id]} onChange={(a) => setS({ acting: { ...(s.acting || {}), [x.id]: a as { emotion: string; level: number } } })} />
+              ))}
             </div>
             <div className="grid grid-cols-2 gap-1 p-0.5 rounded-10 bg-w5 shrink-0">
               <button onClick={() => setRefMode("refs")} className={`h-[33px] rounded-8 text-12 font-semibold ${refMode === "refs" ? "bg-w10" : "text-w50"}`}>

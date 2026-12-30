@@ -16,6 +16,16 @@ export const unitOf = (p?: Platform) => (p?.adapter === "vids" || p?.id === "pf_
 
 const keep = (p: Platform): Partial<Platform> => ({ balance: p.balance, balanceSource: p.balanceSource, allotment: p.allotment, tokenEnc: p.tokenEnc, adapterConfig: p.adapterConfig, models: p.models, nativeModels: p.nativeModels, catalogAt: p.catalogAt, status: p.status });
 
+/** Vids can't report how many clips are left, so until a number is typed in, the count is unknown, not zero. */
+export const uncounted = (p: Platform) => unitOf(p) === "clips" && !p.allotment && !p.balance && p.balanceSource === "manual";
+
+/** A number the person typed; it is also the month's allotment, so counting down to 0 stays 0. */
+export function setClipCount(pfId: string, n: number) {
+  const clips = Math.max(0, Math.floor(n));
+  const p = find(pfId);
+  patch(pfId, { balance: clips, allotment: Math.max(p.allotment, clips), balanceSource: "manual", sample: false });
+}
+
 /** Puts the current account away and brings another one back. Connect afterwards. */
 export function switchAccount(pfId: string, to: string) {
   const p = find(pfId);

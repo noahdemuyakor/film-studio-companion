@@ -82,6 +82,9 @@ export interface StudioState {
   claudeKeyEnc: string;
   claudeModel: string;
   liveRenders: boolean;
+  /** Google AI Studio API key (encrypted) and the voices designed with it */
+  aiStudioKeyEnc?: string;
+  aiVoices?: Record<string, string>;
   logs: EngineLog[];
   // Registry
   models: ModelDef[];
@@ -198,8 +201,33 @@ export const useStudio = create<StudioState>()(
         const models = [...stored, ...PRESET_MODELS.filter((m) => !ids.has(m.id))];
         const sp = p.platforms || [];
         const pids = new Set(sp.map((x) => x.id));
-        const platforms = sp.length ? [...sp, ...PRESET_PLATFORMS.filter((x) => !pids.has(x.id))] : current.platforms;
-        return { ...current, ...p, models: stored.length ? models : current.models, platforms };
+        const kept = sp.length ? [...sp, ...PRESET_PLATFORMS.filter((x) => !pids.has(x.id))] : current.platforms;
+        // the old Google Flow entry was a placeholder command that could never render: point it at the Flow connector
+        const flowNow = PRESET_PLATFORMS.find((x) => x.id === "pf_flow")!;
+        const platforms = kept.map((x) =>
+          x.id === "pf_flow" && x.mode === "cli" && x.command === "gcloud" && !x.tools?.length
+            ? { ...x, mode: flowNow.mode, mcpConfig: flowNow.mcpConfig, command: "", argTemplate: "", models: flowNow.models, status: flowNow.status, note: "Press Connect to link Google Flow" }
+            : x,
+        );
+        // Google Flow makes Nano Banana 3 free: give it back to a Flow connection saved without it
+        const nb3 = { id: "Nano Banana 3", kind: "image" as const, resolutions: ["1K", "2K"] };
+        const fixed = platforms.map((x) =>
+          (x.adapter === "flow" || x.id === "flow") && x.nativeModels && x.models["nano-banana-3"] === undefined
+            ? { ...x, models: { ...x.models, "nano-banana-3": 0 }, nativeModels: { ...x.nativeModels, "nano-banana-3": nb3 } }
+            : x,
+        );
+        // a Vids connection saved before its Nano Banana picture tool was listed gets those names too
+        const nano: [string, string][] = [["nano-banana-3", "Nano Banana 3"], ["nano-banana-2-1", "Nano Banana 2.1"], ["nano-banana-pro", "Nano Banana Pro"]];
+        const withNano = fixed.map((x) =>
+          x.adapter === "vids" && x.nativeModels
+            ? {
+                ...x,
+                models: { ...x.models, ...Object.fromEntries(nano.map(([id]) => [id, 0])) },
+                nativeModels: { ...x.nativeModels, ...Object.fromEntries(nano.map(([id, name]) => [id, { id: name, kind: "image" as const }])) },
+              }
+            : x,
+        );
+        return { ...current, ...p, models: stored.length ? models : current.models, platforms: withNano };
       },
     },
   ),
@@ -209,7 +237,7 @@ export function modelById(models: ModelDef[], id: string) {
   return models.find((m) => m.id === id) || models[0];
 }
 
-const FIRST = ["happywan", "seedance-2-5", "kling-4-0", "omni-1-2-flash", "veo-3-1", "wan-3-0", "minimax-h3", "nano-banana-3", "nano-banana-2-1", "nano-banana-pro", "nano-banana-2", "nano-banana-2-lite", "nano-banana-lite", "nano-banana"];
+const FIRST = ["seedance-2-6", "kling-4-5", "muse-video-2", "flux-3-1", "happywan-prime", "happywan", "seedance-2-5", "kling-4-0", "omni-1-2-flash", "veo-3-1", "wan-3-0", "minimax-h3", "magi-2", "seedance-2-6-flash", "nano-banana-3", "gpt-image-2-6-sunburst", "seedream-5-5", "muse-image-2", "flux-3-1-image", "kling-image-4-0", "gpt-image-2-6-flare", "nano-banana-2-1", "nano-banana-pro", "nano-banana-2", "nano-banana-2-lite", "nano-banana-lite", "nano-banana"];
 /** Models that can really run: a switched-on platform has them, or they're the person's own. Newest families first, then A to Z. */
 export function usableModels(models: ModelDef[], platforms: Platform[], kind: ModelDef["kind"]): ModelDef[] {
   const all = models.filter((m) => m.enabled && m.kind === kind);
@@ -217,3 +245,23 @@ export function usableModels(models: ModelDef[], platforms: Platform[], kind: Mo
   const rank = (m: ModelDef) => (FIRST.indexOf(m.id) + 1 || 99);
   return (ok.length ? ok : all).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
+
+/**
+ * Choosing whose credits pay (and opening the app) moves a Nano Banana pick to one that platform really has,
+ * e.g. Google Flow has 2.1 but no Nano Banana 3, instead of quietly sending the render somewhere else.
+ */
+function fitNanoBanana() {
+  const s = useStudio.getState();
+  if (s.routeMode !== "lock" || !s.imageModelId.startsWith("nano-banana")) return;
+  const pf = s.platforms.find((p) => p.id === s.lockPlatform && p.enabled);
+  if (!pf || pf.models[s.imageModelId] !== undefined) return;
+  const next = ["nano-banana-2-1", "nano-banana-2", "nano-banana-pro", ...Object.keys(pf.models)].find(
+    (id) => id.startsWith("nano-banana") && pf.models[id] !== undefined && s.models.some((m) => m.id === id),
+  );
+  if (next) useStudio.setState({ imageModelId: next });
+}
+useStudio.subscribe((s, prev) => {
+  if (s.routeMode !== prev.routeMode || s.lockPlatform !== prev.lockPlatform) fitNanoBanana();
+});
+useStudio.persist?.onFinishHydration(fitNanoBanana);
+if (useStudio.persist?.hasHydrated()) fitNanoBanana();

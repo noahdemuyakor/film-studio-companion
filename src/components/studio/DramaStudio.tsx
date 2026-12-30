@@ -1,4 +1,5 @@
 "use client";
+import { hoverPlay } from "@/lib/play";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Edge, Node } from "@xyflow/react";
@@ -7,17 +8,21 @@ import { breakdownScript, claudeFailure } from "@/lib/engine";
 import { bridgeHeaders, routeLocal } from "@/lib/bridge";
 import { produceShot } from "@/lib/router";
 import { ACCENT_OPTIONS, audioPlatforms, audioSeconds, hasAccents, listVoices, makeMusic, makeVoice, quoteVoice, refreshBalance, type Voice } from "@/lib/audio";
-import { describeCast, DRAMA_STYLES as STYLES } from "@/lib/drama";
+import { describeCast, DRAMA_SHAPES, DRAMA_STYLES as STYLES, filmShape } from "@/lib/drama";
 import { scriptCharacters } from "@/lib/dramaCheck";
 import DramaStory, { writeSeasonEpisode } from "./DramaStory";
 import type { CastMember, Clip, Episode, Scene, ShotPlan, Shot } from "@/lib/types";
-import { uid } from "@/lib/util";
+import { downloadText, uid } from "@/lib/util";
+import { shotListCsv, storyboardHtml } from "@/lib/handoff";
 import { Select } from "../ui";
 import Timeline from "./Timeline";
 import { LiveToggle, PayWith, durationOptions, nearestRes, resolutionOptions, usePrice, useRunsOn } from "./shared";
 import { unitOf } from "@/lib/accounts";
 import { nearest } from "@/lib/adapters";
 import { useHydrated } from "../Hydrate";
+import { actingText, paletteText } from "@/lib/presets";
+import MentionBox from "./MentionBox";
+import { ActingPicker, PalettePicker } from "./LookPickers";
 
 const STEPS = ["Story", "Cast", "Storyboard", "Shoot", "Edit & export"] as const;
 const card = "rounded-16 bg-[#262d32] border border-w5 p-4 flex flex-col gap-3";
@@ -153,6 +158,8 @@ export default function DramaStudio() {
   /* ---------------- shooting settings ---------------- */
   const style = STYLES.find((s) => s.id === (ep?.style || "cinematic")) || STYLES[0];
   const aspect = ep?.aspect || "9:16";
+  const tall = Number(aspect.split(":")[0]) < Number(aspect.split(":")[1]);
+  const wide = Number(aspect.split(":")[0]) > Number(aspect.split(":")[1]);
   const videoModels = usableModels(st.models, st.platforms, "video");
   const imageModels = usableModels(st.models, st.platforms, "image");
   const model = modelById(st.models, st.modelId);
@@ -263,16 +270,63 @@ export default function DramaStudio() {
   };
   const [zoom, setZoom] = useState<CastMember | null>(null);
 
+  /** the shot's people, tagged places and props, and the direction for both pictures and video */
+  const setup = (sc: Scene, sp: ShotPlan) => {
+    const cast = st.cast.filter((c) => sp.characters.map((x) => x.toLowerCase()).includes(c.name.toLowerCase()));
+    const refs = st.vault.filter((v) => cast.some((c) => c.faceRefId === v.id) || sp.refIds?.includes(v.id));
+    const palette = paletteText(live()?.palette);
+    const direction = [...cast.map((c) => actingText(c.name, sp.acting?.[c.name])), palette].filter(Boolean).join(". ");
+    const prompt = `${sp.description}. ${sp.shotType}, ${sp.movement} camera. ${sc.location}. Mood: ${sc.emotion}. ${style.prompt}.${direction ? ` ${direction}.` : ""}`;
+    return { cast, refs, prompt };
+  };
+  const stillPrice = portraitPlan.cost;
+  const makeStill = async (sc: Scene, sp: ShotPlan) => {
+    if (!st.liveRenders) return (setMsg("Live mode is off: switch it on to make pictures (this spends credits)."), false);
+    const { cast, refs, prompt } = setup(sc, sp);
+    setShot(sc.id, sp.id, { error: undefined });
+    const r = await produceShot({
+      title: `${sc.title.split(":")[0]} · ${sp.shotType} still`,
+      prompt: `Storyboard still, one frame. ${prompt}`,
+      model: imgModel,
+      settings: { ...st.settings, aspect: filmShape(aspect), resolution: "1K", duration: 0 },
+      cast,
+      refs,
+      routeMode: st.routeMode,
+      lockId: st.lockPlatform,
+      fast: true,
+      onLine: setBusy,
+    });
+    if (!r.resultUrl || r.simulated || r.status === "error") return (setShot(sc.id, sp.id, { error: r.error || "No picture came back" }), false);
+    setShot(sc.id, sp.id, { stillUrl: r.resultUrl, stillNative: r.nativeId && r.platformId ? { platformId: r.platformId, id: r.nativeId } : undefined });
+    return true;
+  };
+  /** one at a time, stopping at the first failure so nothing is spent on a setup that doesn't work */
+  const makeAllStills = async () => {
+    stop.current = false;
+    let n = 0;
+    for (const sc of live()?.scenes || []) {
+      for (const sp of sc.shots) {
+        if (stop.current || sp.stillUrl || !sp.description.trim()) continue;
+        setBusy(`Making still ${++n}: ${sp.description.slice(0, 50)}…`);
+        if (!(await makeStill(sc, sp))) return (setBusy(""), setMsg("Stopped: a picture failed. The reason is on that shot."));
+      }
+    }
+    setBusy("");
+  };
+  const noStill = allShots.filter((s) => !s.stillUrl && s.description.trim()).length;
+
   const shootOne = async (sc: Scene, sp: ShotPlan, prev?: Shot) => {
     setShot(sc.id, sp.id, { status: "working", error: undefined });
-    const cast = st.cast.filter((c) => sp.characters.map((x) => x.toLowerCase()).includes(c.name.toLowerCase()));
+    const { cast, refs, prompt } = setup(sc, sp);
     const r = await produceShot({
       title: `${sc.title.split(":")[0]} · ${sp.shotType}`,
-      prompt: `${sp.description}. ${sp.shotType}, ${sp.movement} camera. ${sc.location}. Mood: ${sc.emotion}. ${style.prompt}. Vertical micro-drama, expressive acting.${cast.filter((c) => c.accent).map((c) => ` ${c.name} speaks with a natural ${c.accent} accent.`).join("")}`,
+      prompt: `${prompt} ${filmShape(aspect) === "9:16" ? "Vertical micro-drama" : "Micro-drama"}, expressive acting.${filmShape(aspect) !== aspect ? " Keep faces and action near the middle of the frame." : ""}${cast.filter((c) => c.accent).map((c) => ` ${c.name} speaks with a natural ${c.accent} accent.`).join("")}`,
       model,
-      settings: { ...st.settings, aspect, duration: sp.duration },
+      settings: { ...st.settings, aspect: filmShape(aspect), duration: sp.duration },
       cast,
-      refs: st.vault.filter((v) => cast.some((c) => c.faceRefId === v.id)),
+      refs,
+      // a storyboard still, when there is one, is the shot's first frame
+      ...(sp.stillUrl && sp.stillNative ? { media: [{ role: "first" as const, url: sp.stillUrl, native: sp.stillNative }] } : sp.stillUrl ? { firstFrameUrl: sp.stillUrl } : {}),
       prev,
       routeMode: st.routeMode,
       lockId: st.lockPlatform,
@@ -371,7 +425,7 @@ export default function DramaStudio() {
     if (!a.clips.length) return setMsg("Shoot some shots first.");
     setBusy(`Exporting ${Math.round(a.total)} s with ffmpeg on this computer…`);
     try {
-      const res = await fetch(`${st.bridgeUrl}/export`, { method: "POST", headers: { "content-type": "application/json", ...(await bridgeHeaders()) }, body: JSON.stringify({ name: e.title, aspect, clips: a.clips, audio: a.audio, subtitles: a.subtitles, captionStyle: captions }) });
+      const res = await fetch(`${st.bridgeUrl}/export`, { method: "POST", headers: { "content-type": "application/json", ...(await bridgeHeaders()) }, body: JSON.stringify({ name: e.title, aspect, clips: a.clips, audio: a.audio, clipSound: !a.audio.some((x) => !x.loop), subtitles: a.subtitles, captionStyle: captions }) });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `Bridge ${res.status}`);
       patchEp({ exportUrl: `${st.bridgeUrl}/files/${j.file}` });
@@ -569,6 +623,22 @@ export default function DramaStudio() {
         {step === 2 && ep && (
           <section className="flex flex-col gap-3">
             <p className="text-13 text-w60">Every scene with its lines and shots. Change anything: the words, what each shot shows, how long it lasts, who's in it.</p>
+            <div className="flex flex-wrap items-center gap-2 text-12">
+              <span className="text-w60">Aspect ratio</span>
+              {DRAMA_SHAPES.map(({ id, label, hint }) => (
+                <button key={id} title={hint} aria-pressed={aspect === id} onClick={() => patchEp({ aspect: id })} className={pill(aspect === id)}>{label}</button>
+              ))}
+              {filmShape(aspect) !== aspect && <span className="w-full text-w50">Stills and shots are made {filmShape(aspect)} and cropped to {aspect}, so keep the action near the middle.</span>}
+            </div>
+            <div className="flex flex-wrap gap-2 text-12">
+              <button disabled={!!busy || !noStill} onClick={makeAllStills} className="h-8 px-3 rounded-8 bg-lime text-dark font-bold disabled:opacity-40">{noStill ? `Make ${noStill} still${noStill > 1 ? "s" : ""} · ${st.liveRenders ? `~${Math.round(noStill * stillPrice)} credits` : "Live off"}` : "All stills made ✓"}</button>
+              <button onClick={() => downloadText("storyboard.html", storyboardHtml({ ...ep, aspect }), "text/html")} title="Open the file and print it, or save it as a PDF" className="h-8 px-3 rounded-8 bg-w10 font-semibold">Download storyboard (print or PDF)</button>
+              <button onClick={() => downloadText("shot-list.csv", shotListCsv(ep), "text/csv")} className="h-8 px-3 rounded-8 bg-w10 font-semibold">Download shot list (Excel, Sheets)</button>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-12 text-w60">Colour look for the whole episode. A still is checked cheaply, then filmed as the first frame.</span>
+              <PalettePicker value={ep.palette} onChange={(v) => patchEp({ palette: v })} />
+            </div>
             {ep.scenes.map((sc, si) => (
               <div key={sc.id} className={card}>
                 <div className="flex flex-wrap items-center gap-2">
@@ -595,10 +665,14 @@ export default function DramaStudio() {
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {sc.shots.map((sp, k) => (
                     <div key={sp.id} className="rounded-12 bg-black/20 p-2 flex flex-col gap-1.5">
-                      <div className={`relative rounded-8 overflow-hidden bg-black/40 ${aspect === "9:16" ? "aspect-[9/16] max-h-[220px]" : "aspect-video"}`}>
-                        {sp.videoUrl ? <video src={sp.videoUrl} muted loop playsInline onMouseEnter={(e) => e.currentTarget.play()} onMouseLeave={(e) => e.currentTarget.pause()} className="w-full h-full object-cover" /> : <span className="absolute inset-0 grid place-items-center text-[11px] text-w40">{sp.status === "working" ? "Shooting…" : `Shot ${k + 1}`}</span>}
+                      <div className="relative rounded-8 overflow-hidden bg-black/40" style={{ aspectRatio: aspect.replace(":", "/"), ...(wide ? { width: "100%" } : { height: 300, maxWidth: "100%", alignSelf: "center" }) }}>
+                        {sp.videoUrl ? <video src={sp.videoUrl} loop playsInline controls onMouseEnter={(e) => hoverPlay(e.currentTarget)} onMouseLeave={(e) => e.currentTarget.pause()} className="w-full h-full object-cover" /> : sp.stillUrl ? <img src={sp.stillUrl} alt={`Still for shot ${k + 1}`} className="w-full h-full object-cover" /> : <span className="absolute inset-0 grid place-items-center text-[11px] text-w40">{sp.status === "working" ? "Shooting…" : `Shot ${k + 1}`}</span>}
                       </div>
-                      <textarea aria-label="Shot description" value={sp.description} onChange={(e) => setShot(sc.id, sp.id, { description: e.target.value, videoUrl: undefined })} className="h-14 rounded-6 bg-black/20 p-1.5 text-[11px] leading-4 outline-none resize-y" />
+                      <MentionBox aria-label="Shot description" value={sp.description} onValue={(v) => setShot(sc.id, sp.id, { description: v, videoUrl: undefined })} onPick={(x) => {
+                        if (x.kind === "cast") {
+                          if (!sp.characters.some((n) => n.toLowerCase() === x.name.toLowerCase())) setShot(sc.id, sp.id, { characters: [...sp.characters, x.name] });
+                        } else setShot(sc.id, sp.id, { refIds: [...new Set([...(sp.refIds || []), x.id])] });
+                      }} placeholder="What we see. Type @ to add a character, place or prop." className="w-full h-14 rounded-6 bg-black/20 p-1.5 text-[11px] leading-4 outline-none resize-y" />
                       <div className="flex items-center gap-1 text-[11px]">
                         <input aria-label="Shot type" value={sp.shotType} onChange={(e) => setShot(sc.id, sp.id, { shotType: e.target.value })} className="w-20 h-6 rounded-[4px] bg-black/20 px-1 outline-none" />
                         <input aria-label="Camera move" value={sp.movement} onChange={(e) => setShot(sc.id, sp.id, { movement: e.target.value })} className="flex-1 min-w-0 h-6 rounded-[4px] bg-black/20 px-1 outline-none" />
@@ -612,6 +686,10 @@ export default function DramaStudio() {
                           return <button key={c.id} onClick={() => setShot(sc.id, sp.id, { characters: on ? sp.characters.filter((x) => x.toLowerCase() !== c.name.toLowerCase()) : [...sp.characters, c.name] })} className={`h-6 px-2 rounded-full text-[10px] font-semibold ${on ? "text-dark" : "bg-w5 text-w50"}`} style={on ? { background: c.color } : undefined}>{c.name}</button>;
                         })}
                       </div>
+                      {sp.characters.map((n) => (
+                        <ActingPicker key={n} name={n} value={sp.acting?.[n]} onChange={(a) => setShot(sc.id, sp.id, { acting: { ...(sp.acting || {}), [n]: a as { emotion: string; level: number } } })} />
+                      ))}
+                      <button disabled={!!busy || !sp.description.trim()} onClick={async () => (setBusy("Making the still…"), await makeStill(sc, sp), setBusy(""))} className="self-start h-7 px-2 rounded-6 bg-w10 text-[11px] font-semibold disabled:opacity-50">{sp.stillUrl ? "Redo still" : "Make still"} · {st.liveRenders ? `${stillPrice} credits` : "Live off"}</button>
                       <div className="flex items-center gap-1">
                         <button disabled={!!busy} onClick={async () => (setBusy("Shooting this shot…"), await shootOne(sc, sp), setBusy(""))} className="h-7 px-2 rounded-6 bg-w10 text-[11px] font-semibold disabled:opacity-50">{sp.videoUrl ? "Reshoot" : "Shoot"} · {st.liveRenders ? `${shotPrice} ${shotUnit}` : "Live off"}</button>
                         {sp.error && <span className="text-[10px] text-[#ff5c9a] truncate" title={sp.error}>{sp.error}</span>}
@@ -638,10 +716,11 @@ export default function DramaStudio() {
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-12">
-                <span className="text-w60">Shape</span>
-                {[["9:16", "Vertical 9:16"], ["16:9", "Wide 16:9"], ["1:1", "Square"]].map(([id, label]) => (
-                  <button key={id} onClick={() => patchEp({ aspect: id })} className={pill(aspect === id)}>{label}</button>
+                <span className="text-w60">Aspect ratio</span>
+                {DRAMA_SHAPES.map(({ id, label, hint }) => (
+                  <button key={id} title={hint} aria-pressed={aspect === id} onClick={() => patchEp({ aspect: id })} className={pill(aspect === id)}>{label}</button>
                 ))}
+                {filmShape(aspect) !== aspect && <span className="w-full text-w50">Shots are filmed {filmShape(aspect)} and cropped to {aspect} in the finished episode, so keep the action near the middle.</span>}
               </div>
               <div className="grid sm:grid-cols-2 gap-2 text-12">
                 <label className="flex flex-col gap-1">
@@ -681,8 +760,8 @@ export default function DramaStudio() {
               <div className="h-2 rounded-full bg-w10 overflow-hidden"><div className="h-full bg-[#7cc4ff]" style={{ width: `${lines.length ? ((lines.length - todoLines.length) / lines.length) * 100 : 0}%` }} /></div>
               <div className="grid grid-cols-4 gap-1 mt-1">
                 {allShots.map((s) => (
-                  <div key={s.id} className={`rounded-4 overflow-hidden bg-black/30 ${aspect === "9:16" ? "aspect-[9/16]" : "aspect-video"}`} title={s.description}>
-                    {s.videoUrl ? <video src={s.videoUrl} muted className="w-full h-full object-cover" /> : <span className={`block w-full h-full ${s.status === "working" ? "bg-lime/20 animate-pulse" : s.status === "error" ? "bg-[#ff5c9a]/20" : ""}`} />}
+                  <div key={s.id} className="rounded-4 overflow-hidden bg-black/30" style={{ aspectRatio: aspect.replace(":", "/") }} title={s.description}>
+                    {s.videoUrl ? <video src={s.videoUrl} playsInline onMouseEnter={(e) => hoverPlay(e.currentTarget)} onMouseLeave={(e) => e.currentTarget.pause()} className="w-full h-full object-cover" /> : <span className={`block w-full h-full ${s.status === "working" ? "bg-lime/20 animate-pulse" : s.status === "error" ? "bg-[#ff5c9a]/20" : ""}`} />}
                   </div>
                 ))}
               </div>
@@ -697,7 +776,7 @@ export default function DramaStudio() {
             <section className={card}>
               <h2 className="text-18 font-bold">Your episode</h2>
               {ep.exportUrl ? (
-                <video src={ep.exportUrl} controls className={`rounded-12 bg-black ${aspect === "9:16" ? "max-h-[560px] w-auto self-center" : "w-full"}`} />
+                <video src={ep.exportUrl} controls className={`rounded-12 bg-black ${tall ? "max-h-[560px] w-auto self-center" : "w-full"}`} />
               ) : (
                 <p className="text-13 text-w60">Shots play in storyboard order, each line of dialogue under its scene with captions, and the score underneath. Export makes the MP4 on this computer.</p>
               )}

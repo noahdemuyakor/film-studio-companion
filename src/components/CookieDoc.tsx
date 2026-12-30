@@ -158,7 +158,7 @@ export default function CookieDoc() {
           <p>
             Most browsers let you see, block and delete cookies. The controls usually live in the privacy or security section of the browser&apos;s
             settings. Blocking every cookie may stop the studio from working properly, and deleting local storage will remove projects you haven&apos;t
-            exported. Export a project from the timeline before clearing browser data if you want to keep it.
+            exported. Download a backup from Settings before clearing browser data if you want to keep your work.
           </p>
         </div>
         <div>

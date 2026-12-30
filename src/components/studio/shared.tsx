@@ -5,7 +5,7 @@ import { routeLocal } from "@/lib/bridge";
 import { quoteOn } from "@/lib/adapters";
 import { estimateCost } from "@/lib/router";
 import type { ModelDef, Platform, RefKind, RouteMode, Shot } from "@/lib/types";
-import { accountLabel, unitOf } from "@/lib/accounts";
+import { setClipCount, uncounted, accountLabel, unitOf } from "@/lib/accounts";
 import { artGradient, fileToDataUrl, uid } from "@/lib/util";
 import { Badge, Select } from "../ui";
 import { Copy, Film, Link, Plus, Rerun, Trash } from "../Icons";
@@ -131,7 +131,7 @@ export function LiveToggle() {
 /** Short label for one platform in a "Pay with" list: name, balance and anything that stops it being used. */
 function payLabel(p: Platform, modelOk: boolean | null) {
   const note = !p.enabled ? " · switched off" : modelOk === false ? " · doesn't have this model" : p.status !== "connected" ? " · not connected (preview only)" : "";
-  return `${p.name}${accountLabel(p) ? ` (${accountLabel(p)})` : ""} · ${p.balance.toLocaleString()} ${unitOf(p)}${note}`;
+  return `${p.name}${accountLabel(p) ? ` (${accountLabel(p)})` : ""} · ${uncounted(p) ? "add your clip count" : `${p.balance.toLocaleString()} ${unitOf(p)}`}${note}`;
 }
 
 /**
@@ -204,8 +204,27 @@ export function PayWith({ modelId }: { modelId?: string }) {
         className="text-12"
       />
     </span>
+    {chosen && uncounted(chosen) && <ClipCount platform={chosen} />}
     {elsewhere}
     </>
+  );
+}
+
+/** Vids only says yes or no to "clips left", so the number comes from the person and the app counts down from it. */
+export function ClipCount({ platform }: { platform: Platform }) {
+  const [n, setN] = useState("");
+  return (
+    <form
+      className="flex flex-wrap items-center gap-1.5 text-12"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (n !== "") setClipCount(platform.id, Number(n));
+      }}
+    >
+      <span className="text-w60">Vids doesn&apos;t report a number. Clips left:</span>
+      <input aria-label="Clips left this month" type="number" min={0} value={n} onChange={(e) => setN(e.target.value)} className="w-16 h-7 rounded-6 bg-w10 px-2 outline-none" />
+      <button className="h-7 px-2.5 rounded-6 bg-white text-dark font-semibold">Save</button>
+    </form>
   );
 }
 
@@ -213,7 +232,9 @@ export function PayWith({ modelId }: { modelId?: string }) {
 function useElsewhere(model: ModelDef | undefined, mode: RouteMode, lock: string) {
   const platforms = useStudio((s) => s.platforms);
   const chosen = platforms.find((p) => p.id === lock);
-  if (!model || mode !== "lock" || !chosen?.enabled || chosen.models[model.id] !== undefined) return null;
+  if (!model || mode !== "lock" || !chosen?.enabled) return null;
+  if (chosen.models[model.id] !== undefined)
+    return chosen.adapter === "vids" && /^nano-banana/.test(model.id) ? <span className="text-12 text-w50">Vids picks the Nano Banana version itself and works from words only; shots that need a face picture go to another platform.</span> : null;
   const plan = routeLocal(model, "lock", lock, platforms);
   const by = platforms.find((p) => p.id === plan.platformId);
   return <span className={`text-12 ${by ? "text-lime" : "text-[#ff5c9a]"}`}>{by ? `${chosen.name} doesn't have ${model.name}, so ${by.name} runs it and its credits pay.` : plan.blocked}</span>;

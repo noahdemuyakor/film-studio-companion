@@ -101,13 +101,12 @@ export const PRESET_PLATFORMS: Platform[] = [
   p({
     id: "pf_flow",
     name: "Google Flow",
-    mode: "cli",
-    command: "gcloud",
-    argTemplate: "flow clips create --model={model} --prompt={prompt} --aspect-ratio={aspect_ratio} --duration={duration} --output={out}",
+    mode: "mcp-stdio",
+    mcpConfig: '{ "mcpServers": { "flow": { "command": "node", "args": ["~/flow-mcp/dist/index.js"] } } }',
     balance: 100,
     allotment: 100,
     period: "daily",
-    models: { "veo-3-1": 50, "omni-flash": 6, "nano-banana-2-1": 1, "nano-banana-pro": 2 },
+    models: { "veo-3-1": 50, "omni-flash": 6, "nano-banana-3": 0, "nano-banana-2-1": 0 },
     features: ["Multi-clip agent instruction chains", "Daily trial credits"],
   }),
   p({

@@ -42,7 +42,7 @@ export function estimateTopicCost(p: TopicProject): number {
   const vidCost = p.motion === "animated" ? routeLocal(vid, mode, st.lockPlatform, st.platforms, p.sceneEvery, "720p").cost : 0;
   const chars = (p.format === "short" ? Math.min(60, p.minutes * 60) : p.minutes * 60) * 2.5 * 6; // ~words/s × chars/word
   const pf = audioPlatforms(st.platforms).find((x) => x.id === p.voicePf);
-  const voice = pf ? ((pf.adapter || "") === "pixverse" ? Math.ceil(chars / 50) : Math.ceil(chars / 11)) : 0;
+  const voice = pf ? (pf.adapter === "vids" || pf.id === "aistudio" ? 0 : (pf.adapter || "") === "pixverse" ? Math.ceil(chars / 50) : Math.ceil(chars / 11)) : 0;
   return Math.round(n * imgCost + n * vidCost + voice + (p.music ? 40 : 0) + imgCost);
 }
 

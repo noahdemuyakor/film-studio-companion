@@ -134,9 +134,23 @@ export interface CinemaSettings {
   duration: number;
   resolution: string;
   audio: boolean;
+  /** colour look (a PALETTES name) */
+  palette?: string;
+  /** what each cast member feels in the shot, by cast id */
+  acting?: Record<string, { emotion: string; level: number }>;
+}
+
+/** a render the platform is still working on, so its result can be collected later, even after a reload */
+export interface PendingJob {
+  platformId: string;
+  adapter: "imagineart" | "openart" | "flow";
+  job: string;
+  key?: "job_ids" | "task_id";
+  org?: string;
 }
 
 export interface Shot {
+  pending?: PendingJob;
   id: string;
   title: string;
   prompt: string;
@@ -187,6 +201,13 @@ export interface ShotPlan {
   movement: string;
   duration: number;
   characters: string[];
+  /** a storyboard picture, used as the first frame when the shot is filmed */
+  stillUrl?: string;
+  stillNative?: { platformId: string; id: string };
+  /** how each character feels, by name */
+  acting?: Record<string, { emotion: string; level: number }>;
+  /** places and props tagged with @ */
+  refIds?: string[];
   // the shot's own render (Short Drama keeps it on the storyboard)
   videoUrl?: string;
   shotId?: string;
@@ -239,6 +260,8 @@ export interface Episode {
   original?: string; // the person's own script before it was fitted to the format
   exportUrl?: string;
   musicUrl?: string;
+  /** colour look for every still and shot */
+  palette?: string;
 }
 
 export type TrackId = "video" | "dialogue" | "sfx" | "music";

@@ -239,11 +239,11 @@ async function refBytes(src) {
   const buf = Buffer.from(await r.arrayBuffer());
   return { buf, type: (r.headers.get("content-type") || "application/octet-stream").split(";")[0] };
 }
-const extOf = (type, src) => ({ "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov" })[type] || (String(src).match(/\.(png|jpe?g|webp|gif|mp4|webm|mov)(\?|$)/i)?.[0].replace("?", "") ?? ".bin");
+const extOf = (type, src) => ({ "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov", "audio/wav": ".wav", "audio/mpeg": ".mp3" })[type] || (String(src).match(/\.(png|jpe?g|webp|gif|mp4|webm|mov)(\?|$)/i)?.[0].replace("?", "") ?? ".bin");
 async function refRoute(res, url, body) {
   const { buf, type } = await refBytes(body.src);
   if (buf.length > MAX_REF) return send(res, 413, { error: "Reference is larger than 25 MB" });
-  if (!/^(image|video)\//.test(type)) return send(res, 400, { error: `Not an image or video (${type})` });
+  if (!/^(image|video)\//.test(type) && !(url === "/media/keep" && /^audio\//.test(type))) return send(res, 400, { error: `Not an image or video (${type})` });
   if (url === "/media/save") {
     const p = join(REFS, `${randomBytes(9).toString("base64url")}${extOf(type, body.src)}`);
     writeFileSync(p, buf);
@@ -311,11 +311,13 @@ const srtTime = (t) => {
   return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
 };
 
+const SILENCE = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"];
+const AAC = ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k"];
+
 async function exportRoute(res, body) {
-  const vertical = body.aspect === "9:16";
-  const square = body.aspect === "1:1";
-  const W = square ? 1080 : vertical ? 1080 : 1920;
-  const H = square ? 1080 : vertical ? 1920 : 1080;
+  const sizes = { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080], "4:5": [1080, 1350], "3:4": [1080, 1440], "4:3": [1440, 1080], "21:9": [2520, 1080] };
+  const [W, H] = sizes[body.aspect] || sizes["16:9"];
+  const vertical = H > W;
   const clips = (Array.isArray(body.clips) ? body.clips : []).filter((c) => c && c.url && Number(c.duration) > 0).slice(0, 400);
   if (!clips.length) return send(res, 400, { error: "The edit has no clips with media" });
   const audio = (Array.isArray(body.audio) ? body.audio : []).filter((a) => a && a.url).slice(0, 400);
@@ -334,9 +336,15 @@ async function exportRoute(res, body) {
     if (/^image\//.test(type) || /\.(png|jpe?g|webp)$/i.test(src)) {
       // a slow push-in so stills don't sit dead on screen
       const frames = Math.max(1, Math.round(Number(d) * 30));
-      await ffmpeg(["-loop", "1", "-i", src, "-t", d, "-vf", `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=30,setsar=1`, "-r", "30", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", seg], work);
+      await ffmpeg(["-loop", "1", "-i", src, ...(body.clipSound ? SILENCE : []), "-t", d, "-vf", `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=30,setsar=1`, "-r", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", ...(body.clipSound ? ["-map", "0:v:0", "-map", "1:a:0", ...AAC] : ["-an"]), seg], work);
     } else {
-      await ffmpeg(["-stream_loop", "-1", "-i", src, "-t", d, "-vf", `${fit},fps=30`, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", seg], work);
+      const enc = ["-vf", `${fit},fps=30`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast"];
+      if (!body.clipSound) await ffmpeg(["-stream_loop", "-1", "-i", src, "-t", d, ...enc, "-an", seg], work);
+      // keep the clip's own sound; one without any gets silence so every part joins up
+      else
+        await ffmpeg(["-stream_loop", "-1", "-i", src, "-t", d, ...enc, "-map", "0:v:0", "-map", "0:a:0", ...AAC, seg], work).catch(() =>
+          ffmpeg(["-stream_loop", "-1", "-i", src, ...SILENCE, "-t", d, ...enc, "-map", "0:v:0", "-map", "1:a:0", ...AAC, seg], work),
+        );
     }
     segs.push(seg);
   }
@@ -354,7 +362,7 @@ async function exportRoute(res, body) {
     inputs.push("-i", f);
     const vol = Math.max(0, Math.min(2, Number(a.gain ?? (a.loop ? 0.22 : 1))));
     const delay = Math.max(0, Math.round(Number(a.start || 0) * 1000));
-    parts.push(`[${i + 1}:a]aresample=48000,volume=${vol},adelay=${delay}|${delay},atrim=0:${total.toFixed(3)}[m${i}]`);
+    parts.push(`[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${vol},adelay=${delay}|${delay},atrim=0:${total.toFixed(3)}[m${i}]`);
   }
   // 3. captions burned in from an .srt next to the work files (relative path avoids Windows drive-letter escaping)
   let vf = null;
@@ -375,7 +383,12 @@ async function exportRoute(res, body) {
   const name = `${String(body.name || "film").replace(/[^\w-]+/g, "-").slice(0, 60) || "film"}-${randomBytes(3).toString("hex")}.mp4`;
   const outPath = join(EXPORTS, name);
   const args = [...inputs];
-  if (parts.length) args.push("-filter_complex", `${parts.join(";")};${parts.map((_, i) => `[m${i}]`).join("")}amix=inputs=${parts.length}:normalize=0:duration=longest[aout]`);
+  const mixed = parts.map((_, i) => `[m${i}]`);
+  if (body.clipSound) {
+    parts.push("[0:a]aresample=48000[own]");
+    mixed.unshift("[own]");
+  }
+  if (parts.length) args.push("-filter_complex", `${parts.join(";")};${mixed.join("")}amix=inputs=${mixed.length}:normalize=0:duration=longest[aout]`);
   if (vf) args.push("-vf", vf);
   args.push("-map", "0:v");
   if (parts.length) args.push("-map", "[aout]", "-c:a", "aac", "-b:a", "192k");
@@ -731,8 +744,21 @@ function startServer(id, configText, platform = id, account = "") {
   if (!entries.length) throw new Error("mcpServers block is empty");
   const [, def] = entries[0];
   if (!allowed.has(def.command)) throw new Error(`"${def.command}" is not in bridge/allowed.json`);
-  const child = spawn(def.command, (def.args || []).map((a) => (String(a).startsWith("~/") ? join(HOME, a.slice(2)) : a)), { shell: false, env: { ...process.env, ...(def.env || {}), ...accountEnv(platform, account) } });
-  const s = { child, pending: new Map(), buf: "", nextId: 1, wait: account ? 300000 : 120000 }; // a new account needs time to sign in
+  let command = def.command;
+  let args = (def.args || []).map((a) => (String(a).startsWith("~/") ? join(HOME, a.slice(2)) : a));
+  // Windows has npx only as npx.cmd, which can't be spawned without a shell: run its script with node instead
+  if (process.platform === "win32" && command === "npx") {
+    args = [join(dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js"), ...args];
+    command = process.execPath;
+  }
+  const child = spawn(command, args, { shell: false, env: { ...process.env, ...(def.env || {}), ...accountEnv(platform, account) } });
+  const signsIn = account || args.includes("mcp-remote"); // the person needs time to sign in
+  const s = { child, pending: new Map(), buf: "", nextId: 1, wait: signsIn ? 300000 : 120000 };
+  child.on("error", (e) => {
+    servers.delete(id);
+    for (const p of s.pending.values()) p.fail(new Error(`Couldn't start the MCP server: ${e.message}`));
+    s.pending.clear();
+  });
   child.stdout.on("data", (d) => {
     s.buf += String(d);
     let i;

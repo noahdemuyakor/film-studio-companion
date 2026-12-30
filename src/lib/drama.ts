@@ -223,3 +223,19 @@ export async function describeCast(script: string, cast: CastMember[]): Promise<
     return [];
   }
 }
+
+/** Frame shapes an episode can be made in. */
+export const DRAMA_SHAPES = [
+  { id: "9:16", label: "9:16 Vertical", hint: "TikTok, Reels, Shorts" },
+  { id: "4:5", label: "4:5 Portrait", hint: "Instagram and Facebook feed" },
+  { id: "3:4", label: "3:4 Portrait", hint: "Classic portrait" },
+  { id: "1:1", label: "1:1 Square", hint: "Square feed" },
+  { id: "4:3", label: "4:3 Classic", hint: "Old TV" },
+  { id: "16:9", label: "16:9 Wide", hint: "YouTube, TV" },
+  { id: "21:9", label: "21:9 Cinema", hint: "Widescreen film" },
+];
+/** Video models film tall, square or wide; the finished episode is cropped to the chosen shape. */
+export const filmShape = (aspect: string) => {
+  const [w, h] = aspect.split(":").map(Number);
+  return w === h ? "1:1" : w < h ? "9:16" : "16:9";
+};

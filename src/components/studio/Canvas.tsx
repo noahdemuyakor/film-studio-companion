@@ -1,4 +1,5 @@
 "use client";
+import MentionBox from "./MentionBox";
 /**
  * Infinite canvas: sections, text notes and generate nodes on a pannable board, with a left toolbar,
  * an assets panel, canvas settings, a minimap and a Claude assistant that lays out shots for you.
@@ -284,9 +285,10 @@ function MediaNode({ id, data, selected }: NodeProps) {
     const settings = { ...st.settings, aspect, resolution, duration: duration || st.settings.duration };
     patchNode(id, { shot: { ...(shot || {}), status: "compiling", seed: 1, settings, title: String(data.title || "") } });
     const count = Math.max(1, Math.min(4, Number(data.count || 1)));
+    const tagged = (data.tagged as string[] | undefined) || [];
     const runOne = async (target: string) => {
       const r = await produceShot(
-        { title: String(data.title || KIND_LABEL[kind]), prompt: fullPrompt, model, settings, cast: [], refs: [], media: inputs.media, routeMode: st.routeMode, lockId: st.lockPlatform },
+        { title: String(data.title || KIND_LABEL[kind]), prompt: fullPrompt, model, settings, cast: st.cast.filter((c) => tagged.includes(c.id) && fullPrompt.includes(c.name)), refs: st.vault.filter((r) => (tagged.includes(r.id) && fullPrompt.includes(r.name)) || st.cast.some((c) => tagged.includes(c.id) && fullPrompt.includes(c.name) && c.faceRefId === r.id)), media: inputs.media, routeMode: st.routeMode, lockId: st.lockPlatform },
         (status, partial) => patchNode(target, { shot: { ...((useStudio.getState().nodes.find((n) => n.id === target)?.data.shot as Shot) || {}), ...partial, status, seed: 1, settings } }),
       );
       patchNode(target, { shot: r });
@@ -360,7 +362,7 @@ function MediaNode({ id, data, selected }: NodeProps) {
       >
         {url ? (
           isVideoUrl(url) || upload?.type?.startsWith("video") ? (
-            <video src={url} muted loop playsInline controls={selected} className="w-full h-full object-cover" />
+            <video src={url} loop playsInline controls={selected} className="w-full h-full object-cover" />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={url} alt={String(data.title || "")} className="w-full h-full object-cover" />
@@ -515,10 +517,11 @@ function MediaNode({ id, data, selected }: NodeProps) {
             </div>
           )}
           {inputs.text && <p className="rounded-8 bg-w5 px-2 py-1.5 text-w60 max-h-[60px] overflow-auto nowheel">From note: {inputs.text}</p>}
-          <textarea
+          <MentionBox
+            onPick={(x) => patchNode(id, { tagged: [...new Set([...((data.tagged as string[] | undefined) || []), x.id])] })}
             aria-label="Prompt"
             value={prompt}
-            onChange={(e) => patchNode(id, { prompt: e.target.value })}
+            onValue={(v) => patchNode(id, { prompt: v })}
             placeholder={kind === "voice" ? "Line to speak…" : inputs.text ? "Add more detail (optional)…" : `Describe the ${kind} you want… or connect a text note`}
             className="nodrag nowheel w-full h-[70px] rounded-8 bg-w5 p-2 outline-none resize-none leading-5"
           />
@@ -931,6 +934,55 @@ Use one section per scene or idea; to add to a section that's already on the can
 /* Board: toolbar, panels, shortcuts                                   */
 /* ------------------------------------------------------------------ */
 
+type Snap = { nodes: Node[]; edges: Edge[] };
+/** Whether two states of the board look the same to a person: selecting and measuring don't count. */
+const sameBoard = (a: Snap, b: Snap) =>
+  a.nodes.length === b.nodes.length &&
+  a.edges.length === b.edges.length &&
+  a.nodes.every((n, i) => n.id === b.nodes[i].id && n.data === b.nodes[i].data && n.position.x === b.nodes[i].position.x && n.position.y === b.nodes[i].position.y) &&
+  a.edges.every((e, i) => e.id === b.edges[i].id);
+
+/** Undo and redo for the board. A finished render is never undone away: its result stays on the node. */
+function useHistory() {
+  const past = useRef<Snap[]>([]);
+  const future = useRef<Snap[]>([]);
+  const skip = useRef(false);
+  const last = useRef(0);
+  const [, bump] = useState(0);
+  useEffect(
+    () =>
+      useStudio.subscribe((now, was) => {
+        if (now.nodes === was.nodes && now.edges === was.edges) return;
+        if (skip.current || sameBoard(was, now)) return;
+        const t = Date.now();
+        // a drag or a burst of typing counts as one step
+        if (t - last.current > 500 || !past.current.length) {
+          past.current = [...past.current.slice(-49), { nodes: was.nodes, edges: was.edges }];
+          future.current = [];
+          bump((x) => x + 1);
+        }
+        last.current = t;
+      }),
+    [],
+  );
+  const move = (from: typeof past, to: typeof past) => {
+    const st = useStudio.getState();
+    // while something is rendering, moving through history could lose a paid result
+    if (st.nodes.some((n) => ["compiling", "rendering"].includes((n.data.shot as Shot | undefined)?.status || ""))) return false;
+    const snap = from.current.pop();
+    if (!snap) return true;
+    to.current.push({ nodes: st.nodes, edges: st.edges });
+    const shots = new Map(st.nodes.map((n) => [n.id, n.data.shot]));
+    skip.current = true;
+    st.set({ nodes: snap.nodes.map((n) => (shots.get(n.id) ? { ...n, data: { ...n.data, shot: shots.get(n.id) } } : n)), edges: snap.edges });
+    skip.current = false;
+    last.current = 0;
+    bump((x) => x + 1);
+    return true;
+  };
+  return { undo: () => move(past, future), redo: () => move(future, past), canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
+}
+
 function Board() {
   const st = useStudio();
   const { nodes, edges, update, canvasPrefs } = st;
@@ -947,6 +999,37 @@ function Board() {
   const onNodesChange = useCallback((c: NodeChangeset<Node>) => update("nodes", (ns) => c.applyTo(ns)), [update]);
   const onEdgesChange = useCallback((c: EdgeChangeset<Edge>) => update("edges", (es) => c.applyTo(es)), [update]);
   const onConnect = useCallback((c: Connection) => update("edges", (es) => addEdge({ ...c }, es)), [update]);
+
+  const history = useHistory();
+  /** the little "what next?" menu: where it was asked for, and the node a wire was dragged from */
+  const [quick, setQuick] = useState<{ x: number; y: number; at: { x: number; y: number }; from?: string } | null>(null);
+  const askAt = (clientX: number, clientY: number, from?: string) => {
+    const box = document.getElementById("board")?.getBoundingClientRect();
+    if (!box) return;
+    setPanel("");
+    setQuick({ x: Math.min(clientX - box.left, box.width - 190), y: Math.min(clientY - box.top, box.height - 170), at: rf.screenToFlowPosition({ x: clientX, y: clientY }), from });
+  };
+  const addNext = (type: string, data: D) => {
+    if (!quick) return;
+    const id = add(type, data, undefined, { x: quick.at.x, y: quick.at.y - 60 });
+    if (quick.from) update("edges", (es) => addEdge({ source: quick.from!, target: id, sourceHandle: null, targetHandle: null }, es));
+    setQuick(null);
+  };
+  // once per visit: a phone gets the whole board, not the assistant; and the timeline starts folded so there is room to work
+  useEffect(() => {
+    const cur = useStudio.getState();
+    if (window.innerWidth < 768 && cur.canvasPrefs.assistantOpen) {
+      cur.set({ canvasPrefs: { ...cur.canvasPrefs, assistantOpen: false } });
+      // the first fit was made around the assistant: fit again to the whole board
+      setTimeout(() => rf.fitView({ padding: 0.1, minZoom: 0.45 }), 150);
+    }
+    try {
+      if (!localStorage.getItem("fsc-canvas-roomy")) {
+        localStorage.setItem("fsc-canvas-roomy", "1");
+        cur.set({ timelineOpen: false });
+      }
+    } catch {}
+  }, []);
 
   const center = () => rf.screenToFlowPosition({ x: window.innerWidth / 2 - (canvasPrefs.assistantOpen ? 170 : 0), y: window.innerHeight / 2.6 });
   const add = (type: string, data: D, style?: Node["style"], at?: { x: number; y: number }) => {
@@ -997,6 +1080,15 @@ function Board() {
     const k = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest("input,textarea,select,[contenteditable=true]")) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (e.key === "Escape") return setQuick(null);
+      if (mod && (key === "z" || key === "y")) {
+        e.preventDefault();
+        if (!(key === "y" || e.shiftKey ? history.redo() : history.undo())) setDropNote("Wait for the render to finish before undoing.");
+        return;
+      }
+      if (mod && key !== "d") return;
       if (e.key === "s" || e.key === "S") addSection();
       else if (e.key === "t" || e.key === "T") addText();
       else if (e.key === "h" || e.key === "H") setHand(true);
@@ -1038,7 +1130,13 @@ function Board() {
   return (
     <div className="flex flex-1 min-h-0">
       <div
+        id="board"
         className="relative flex-1 min-w-0"
+        onDoubleClick={(e) => {
+          const t = e.target as HTMLElement;
+          // empty board, or empty space inside a section
+          if (!t.closest("input,textarea,button") && (t.classList.contains("react-flow__pane") || t.closest(".react-flow__node-section"))) askAt(e.clientX, e.clientY);
+        }}
         onDragOver={(e) => {
           if (![...e.dataTransfer.types].includes("Files")) return;
           e.preventDefault();
@@ -1073,6 +1171,13 @@ function Board() {
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onConnectEnd={(e, c) => {
+            if (c.isValid || c.toNode || !c.fromNode || c.fromHandle?.type !== "source") return;
+            const p = "changedTouches" in e ? e.changedTouches[0] : e;
+            askAt(p.clientX, p.clientY, c.fromNode.id);
+          }}
+          onPaneClick={() => setQuick(null)}
+          zoomOnDoubleClick={false}
           fitView
           fitViewOptions={{ padding: 0.2 }}
           minZoom={0.1}
@@ -1087,8 +1192,25 @@ function Board() {
           proOptions={{ hideAttribution: true }}
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#ffffff1c" />
-          {canvasPrefs.minimap && <MiniMap pannable zoomable className="!bg-[#1f2529]" maskColor="#00000088" nodeColor={(n) => (n.type === "section" ? String(n.data.color || "#3a4650") : n.type === "text" ? "#f4efe2" : "#8db600")} />}
+          {canvasPrefs.minimap && <MiniMap pannable zoomable className="max-md:!hidden !bg-[#1f2529]" maskColor="#00000088" nodeColor={(n) => (n.type === "section" ? String(n.data.color || "#3a4650") : n.type === "text" ? "#f4efe2" : "#8db600")} />}
         </ReactFlow>
+
+        {quick && (
+          <div style={{ left: quick.x, top: quick.y }} className="absolute z-30">
+            <Menu>
+              <p className="px-2 py-1 text-[11px] text-w50">{quick.from ? "Use this to make…" : "Add here…"}</p>
+              <MenuItem onClick={() => addNext("media", { kind: "image", title: "Image", aspect: "1:1" })}>
+                <ImageIcon size={12} /> Image
+              </MenuItem>
+              <MenuItem onClick={() => addNext("media", { kind: "video", mode: "frame", title: "Video", aspect: "16:9" })}>
+                <Film size={12} /> Video
+              </MenuItem>
+              <MenuItem onClick={() => addNext("text", { text: "" })}>
+                <Note size={12} /> Text note
+              </MenuItem>
+            </Menu>
+          </div>
+        )}
 
         {/* left toolbar */}
         <div className="absolute left-3 top-1/2 -translate-y-1/2 z-10 flex flex-col items-center gap-0.5 rounded-12 bg-[#1f2529] border border-w10 p-1 shadow-2xl">
@@ -1109,6 +1231,13 @@ function Board() {
           </TBtn>
           <TBtn label="Tidy canvas" onClick={tidy}>
             <Layout size={14} />
+          </TBtn>
+          <span className="w-6 h-px bg-w10 my-0.5" />
+          <TBtn label="Undo (Ctrl+Z)" onClick={() => history.undo() || setDropNote("Wait for the render to finish before undoing.")}>
+            <Rerun size={14} className={history.canUndo ? "" : "opacity-30"} />
+          </TBtn>
+          <TBtn label="Redo (Ctrl+Shift+Z)" onClick={() => history.redo() || setDropNote("Wait for the render to finish before redoing.")}>
+            <Rerun size={14} className={`-scale-x-100 ${history.canRedo ? "" : "opacity-30"}`} />
           </TBtn>
           <span className="w-6 h-px bg-w10 my-0.5" />
           <TBtn label="Assets" active={panel === "assets"} onClick={() => setPanel(panel === "assets" ? "" : "assets")}>
@@ -1227,7 +1356,7 @@ function Board() {
             </div>
             <Toggle label="Minimap" on={canvasPrefs.minimap} set={(v) => prefs({ minimap: v })} />
             <Toggle label="Play media on hover" on={canvasPrefs.playOnHover} set={(v) => prefs({ playOnHover: v })} />
-            <p className="text-w40 text-[11px] leading-4">Scroll to pan · pinch or Ctrl+scroll to zoom · drag on empty space to select (hold the middle button, or use Hand, to pan) · S section · T text · Delete removes · Ctrl+D duplicates</p>
+            <p className="text-w40 text-[11px] leading-4">Scroll to pan · pinch or Ctrl+scroll to zoom · drag on empty space to select (hold the middle button, or use Hand, to pan) · double-click to add · S section · T text · Ctrl+Z undo · Delete removes · Ctrl+D duplicates</p>
           </div>
         )}
 
@@ -1257,7 +1386,12 @@ function Board() {
           <div className="absolute inset-0 grid place-items-center pointer-events-none">
             <div className="text-center text-w50 text-13">
               <p className="text-16 font-semibold text-w70">An empty canvas</p>
-              <p>Press + to add a node, S for a section, T for a note, or ask Claude on the right.</p>
+              <p>Double-click anywhere to add a step, drag a wire into empty space to continue from it, or start here:</p>
+              <div className="pointer-events-auto mt-3 flex flex-wrap justify-center gap-2">
+                <button onClick={() => add("media", { kind: "image", title: "Image", aspect: "1:1" })} className="h-9 px-3 rounded-8 bg-lime text-dark text-12 font-bold">Make a picture</button>
+                <button onClick={() => add("media", { kind: "video", mode: "frame", title: "Video", aspect: "16:9" })} className="h-9 px-3 rounded-8 bg-w10 text-white text-12 font-semibold">Make a video</button>
+                <button onClick={() => add("script", { text: "" })} className="h-9 px-3 rounded-8 bg-w10 text-white text-12 font-semibold">Start from a script</button>
+              </div>
             </div>
           </div>
         )}

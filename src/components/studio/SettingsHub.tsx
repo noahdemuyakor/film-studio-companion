@@ -1,4 +1,5 @@
 "use client";
+import { setClipCount } from "@/lib/accounts";
 import ClaudeSignIn from "../ClaudeSignIn";
 import { useState } from "react";
 import { useStudio } from "@/lib/store";
@@ -10,7 +11,8 @@ import { accountsOf, addAccount, removeAccount, renameAccount, switchAccount, un
 import { usePower } from "@/lib/power";
 import { MODE_LABEL } from "@/lib/platforms";
 import type { BridgeMode, Platform } from "@/lib/types";
-import { uid } from "@/lib/util";
+import { downloadText, uid } from "@/lib/util";
+import { makeBackup, readBackup } from "@/lib/backup";
 import { Brain, Plus, Rerun, Trash } from "../Icons";
 import { Badge, Input, Modal, Select, TextArea } from "../ui";
 import { useHydrated } from "../Hydrate";
@@ -330,7 +332,7 @@ function PlatformCard({ p }: { p: Platform }) {
       <div className="grid grid-cols-3 gap-1.5 items-end">
         <label>
           <span className="text-w50">Balance</span>
-          <Input type="number" value={p.balance} onChange={(e) => addLedger(p.id, 0, "Manual correction", "manual", Number(e.target.value))} />
+          <Input type="number" value={p.balance} onChange={(e) => (addLedger(p.id, 0, "Manual correction", "manual", Number(e.target.value)), p.adapter === "vids" && setClipCount(p.id, Number(e.target.value)))} />
         </label>
         <label>
           <span className="text-w50">{p.period === "daily" ? "Daily" : "Monthly"} allotment</span>
@@ -448,6 +450,35 @@ function Wizard({ onClose }: { onClose: () => void }) {
   );
 }
 
+function BackupCard() {
+  const [msg, setMsg] = useState("");
+  const restore = async (f?: File) => {
+    if (!f) return;
+    try {
+      const data = readBackup(await f.text());
+      if (!confirm("Replace your projects, cast, vault, canvas and timeline with the ones in this backup?")) return;
+      useStudio.getState().set(data);
+      setMsg("Restored. Autopilots come back paused.");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <section id="backup" className="rounded-16 bg-[#262d32] border border-w5 p-5 text-14">
+      <h2 className="text-20 font-semibold">Back up your work</h2>
+      <p className="mt-2 text-w60 max-w-[820px]">Your projects live only in this browser, so clearing its data loses them. Save a backup file now and then. Keys, tokens and platform sign-ins are left out.</p>
+      <div className="mt-4 flex flex-wrap items-center gap-2 text-13">
+        <button onClick={() => downloadText(`film-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, makeBackup())} className="h-10 px-4 rounded-8 bg-lime text-dark-2 font-semibold">Download backup</button>
+        <label className="h-10 px-4 rounded-8 bg-w10 font-semibold flex items-center cursor-pointer">
+          Restore from file
+          <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => (restore(e.target.files?.[0]), (e.target.value = ""))} />
+        </label>
+        {msg && <span role="status" className="text-w60">{msg}</span>}
+      </div>
+    </section>
+  );
+}
+
 function BridgeCard() {
   const st = useStudio();
   const [token, setToken] = useState("");
@@ -554,6 +585,7 @@ export default function SettingsHub() {
         </table>
       </section>
       <BridgeCard />
+      <BackupCard />
       {wizard && <Wizard onClose={() => setWizard(false)} />}
     </div>
   );

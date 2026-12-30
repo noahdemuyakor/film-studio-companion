@@ -1,4 +1,5 @@
 "use client";
+import { uncounted, unitOf } from "@/lib/accounts";
 import { useStudio } from "@/lib/store";
 import { preflightSummary, type PreflightLine } from "@/lib/bridge";
 import { Modal } from "../ui";
@@ -27,7 +28,7 @@ export default function Preflight({ lines, onApprove, onCancel }: { lines: Prefl
           if (!pf) return null;
           return (
             <p key={k}>
-              {pf.name}: {pf.balance} → <b className="text-white">{pf.balance - v.cost}</b> credits
+              {uncounted(pf) ? <>{pf.name}: <b className="text-white">{v.cost}</b> clips (number left not set)</> : <>{pf.name}: {pf.balance} → <b className="text-white">{pf.balance - v.cost}</b> {unitOf(pf) === "cr" ? "credits" : "clips"}</>}
             </p>
           );
         })}

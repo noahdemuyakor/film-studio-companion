@@ -3,7 +3,8 @@ import NextLink from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useStudio } from "@/lib/store";
 import { useHydrated } from "./Hydrate";
-import { accountLabel, unitOf } from "@/lib/accounts";
+import { ClipCount } from "./studio/shared";
+import { accountLabel, uncounted, unitOf } from "@/lib/accounts";
 import { syncBalance } from "@/lib/bridge";
 import { Rerun } from "./Icons";
 
@@ -45,7 +46,7 @@ export default function WalletBar({ compact }: { compact?: boolean }) {
         <span className="w-2 h-2 rounded-full bg-lime" />
         {hydrated && payer ? (
           <>
-            <span className="max-w-[90px] truncate text-w60">{payer.name}</span> {payer.balance.toLocaleString()} {unitOf(payer)}
+            <span className="max-w-[90px] truncate text-w60">{payer.name}</span> {uncounted(payer) ? "clips: not set" : `${payer.balance.toLocaleString()} ${unitOf(payer)}`}
           </>
         ) : (
           <>{hydrated ? total.toLocaleString() : "—"} cr</>
@@ -73,10 +74,15 @@ export default function WalletBar({ compact }: { compact?: boolean }) {
                 <span className={`w-1.5 h-1.5 rounded-full ${p.status === "connected" ? "bg-lime" : p.status === "error" ? "bg-pink" : "bg-w30"}`} />
                 <span className="flex-1 truncate">{p.name}{accountLabel(p) ? ` (${accountLabel(p)})` : ""}{p.id === lock ? " · paying" : ""}</span>
                 <span className="text-w40">{p.balanceSource === "live" ? "live" : p.sample ? "sample" : "set by you"}</span>
-                <span className="w-[72px] text-right tabular-nums font-semibold">{p.balance.toLocaleString()} {unitOf(p)}</span>
+                <span className="w-[72px] text-right tabular-nums font-semibold">{uncounted(p) ? "not set" : `${p.balance.toLocaleString()} ${unitOf(p)}`}</span>
               </li>
             ))}
           </ul>
+          {live.filter(uncounted).map((p) => (
+            <div key={p.id} className="mt-2">
+              <ClipCount platform={p} />
+            </div>
+          ))}
           <NextLink href="/settings/#platforms" className="mt-3 h-8 rounded-8 bg-w10 text-12 font-semibold flex items-center justify-center">
             Manage platforms & wallets
           </NextLink>

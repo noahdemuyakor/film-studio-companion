@@ -158,3 +158,13 @@ body {
   background-size: 200% 100%;
   animation: shimmer 1.4s linear infinite;
 }
+
+/* side panel: the page makes room for it; SideNav sets --side-w */
+@media (min-width: 1024px) {
+  #side-nav {
+    width: var(--side-w, 200px);
+  }
+  body:has(#side-nav) {
+    padding-left: var(--side-w, 200px);
+  }
+}

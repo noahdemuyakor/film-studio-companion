@@ -67,6 +67,13 @@ function i(p: Partial<ModelDef> & Pick<ModelDef, "id" | "name" | "vendor">): Mod
 
 /** Out-of-the-box adapters. Endpoints are editable templates: paste your provider's exact URL and key. */
 export const PRESET_MODELS: ModelDef[] = [
+  v({ id: "seedance-2-6", name: "Seedance 2.6", vendor: "ByteDance", capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"], maxDuration: 30, resolutions: ["720p", "1080p", "4k"], cost: 208, costPerSecond: 42, blurb: "ByteDance's newest: stronger action and acting, with sound." }),
+  v({ id: "seedance-2-6-flash", name: "Seedance 2.6 Flash", vendor: "ByteDance", capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"], maxDuration: 30, resolutions: ["720p", "1080p"], cost: 60, costPerSecond: 12, blurb: "Faster, cheaper Seedance 2.6 for drafts." }),
+  v({ id: "kling-4-5", name: "Kling 4.5 Preview", vendor: "Kling", capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"], maxDuration: 45, resolutions: ["480p", "1080p"], cost: 195, costPerSecond: 39, blurb: "Up to 45 seconds in one take, with stereo sound." }),
+  v({ id: "muse-video-2", name: "Muse Video 2", vendor: "Meta", capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"], maxDuration: 30, resolutions: ["720p"], cost: 80, costPerSecond: 20, blurb: "Dialogue and sound effects from one start picture." }),
+  v({ id: "flux-3-1", name: "FLUX 3.1", vendor: "Black Forest Labs", capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"], maxDuration: 20, resolutions: ["720p", "1080p", "4k"], cost: 170, costPerSecond: 34, blurb: "Cinematic look with native sound." }),
+  v({ id: "happywan-prime", name: "HappyWan Prime", vendor: "Alibaba", capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"], maxDuration: 45, resolutions: ["1080p", "4k"], cost: 120, costPerSecond: 24, blurb: "HappyWan at up to 4K." }),
+  v({ id: "magi-2", name: "MAGI-2", vendor: "Sand.ai", capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"], maxDuration: 30, resolutions: ["1080p"], cost: 64, costPerSecond: 16, blurb: "Cinematic 1080p with synchronized sound." }),
   v({
     id: "seedance-2-5",
     name: "Seedance 2.5",
@@ -139,7 +146,7 @@ export const PRESET_MODELS: ModelDef[] = [
     vendor: "Alibaba",
     capabilities: ["t2v", "i2v", "first_last", "char_ref", "native_audio"],
     maxDuration: 45,
-    resolutions: ["480p", "720p", "1080p"],
+    resolutions: ["480p", "720p", "1080p", "4k"],
     cost: 60,
     costPerSecond: 12,
     blurb: "Up to 45 seconds in one take, with sound.",
@@ -170,6 +177,12 @@ export const PRESET_MODELS: ModelDef[] = [
     costPerSecond: 6,
     blurb: "Expressive faces and fluid character acting.",
   }),
+  i({ id: "gpt-image-2-6-sunburst", name: "GPT Image 2.6 Sunburst", vendor: "OpenAI", capabilities: ["t2i", "i2i", "char_ref"], cost: 5, blurb: "Best for text in the picture and repeated edits." }),
+  i({ id: "gpt-image-2-6-flare", name: "GPT Image 2.6 Flare", vendor: "OpenAI", capabilities: ["t2i", "i2i", "char_ref"], cost: 3, blurb: "The fast GPT Image 2.6, for drafts." }),
+  i({ id: "seedream-5-5", name: "Seedream 5.5", vendor: "ByteDance", capabilities: ["t2i", "i2i", "char_ref"], cost: 6, blurb: "Edits that stay consistent round after round." }),
+  i({ id: "muse-image-2", name: "Muse Image 2", vendor: "Meta", capabilities: ["t2i", "i2i", "char_ref"], cost: 5, blurb: "Up to 10 reference pictures." }),
+  i({ id: "flux-3-1-image", name: "FLUX 3.1", vendor: "Black Forest Labs", capabilities: ["t2i", "i2i", "char_ref"], cost: 4, blurb: "Multi-reference pictures and masked edits." }),
+  i({ id: "kling-image-4-0", name: "Kling Image 4.0", vendor: "Kling", capabilities: ["t2i", "i2i", "char_ref"], cost: 4, blurb: "Kling's newest still-picture model." }),
   i({
     id: "nano-banana-3",
     name: "Nano Banana 3",
@@ -293,3 +306,34 @@ export function tempoLabel(t: number) {
   if (t < 88) return "Urgent";
   return "Fast / Tense";
 }
+
+/** Acting direction: what a character feels, and how strongly it shows. */
+export const EMOTIONS = ["Joy", "Sadness", "Anger", "Fear", "Surprise", "Disgust", "Love", "Calm"];
+export const STRENGTHS = [
+  { level: 1, name: "Subtle", phrase: "a subtle, held-back" },
+  { level: 2, name: "Clear", phrase: "a clear, readable" },
+  { level: 3, name: "Intense", phrase: "an intense, unmistakable" },
+];
+export type Acting = { emotion: string; level: number };
+export function actingText(name: string, a?: Acting): string {
+  if (!a?.emotion) return "";
+  const s = STRENGTHS.find((x) => x.level === a.level) || STRENGTHS[1];
+  return `${name} shows ${s.phrase} ${a.emotion.toLowerCase()} in face and body`;
+}
+/** Colour looks. The words go into the prompt; the swatches are only for choosing. */
+export const PALETTES = [
+  { name: "Teal and orange", swatch: ["#0f5e6b", "#e8833a"], words: "teal shadows with warm orange skin tones" },
+  { name: "Warm film", swatch: ["#c98b4a", "#f2d9a6"], words: "warm film stock, amber highlights, soft creamy shadows" },
+  { name: "Cool steel", swatch: ["#41586b", "#a9bccb"], words: "cool steel blues, desaturated, crisp whites" },
+  { name: "Neon night", swatch: ["#ff2d95", "#19d3ff"], words: "magenta and cyan neon light against deep blacks" },
+  { name: "Golden", swatch: ["#d99a1f", "#ffe08a"], words: "golden hour palette, honey yellows and long warm shadows" },
+  { name: "Pastel", swatch: ["#f4b6c2", "#b5e2d8"], words: "soft pastel palette, pink, mint and cream, low contrast" },
+  { name: "Black and white", swatch: ["#111111", "#eeeeee"], words: "black and white, rich tonal range, strong contrast" },
+  { name: "Bleach bypass", swatch: ["#6b6f66", "#cfd2c4"], words: "bleach bypass, silvery, muted colour, hard contrast" },
+  { name: "Forest", swatch: ["#24493a", "#9bb56f"], words: "deep forest greens and earth browns, gentle haze" },
+  { name: "Flat 2D", swatch: ["#3d5afe", "#ffca28"], words: "bold flat 2D animation colours, clean shapes, no film grain" },
+];
+export const paletteText = (name?: string) => {
+  const p = PALETTES.find((x) => x.name === name);
+  return p ? `Colour grade: ${p.words}` : "";
+};

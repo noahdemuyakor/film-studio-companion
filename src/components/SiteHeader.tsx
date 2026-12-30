@@ -3,41 +3,12 @@ import NextLink from "next/link";
 import { useState } from "react";
 import { Building, Close, Crown, Logo, Tag } from "./Icons";
 import WalletBar from "./WalletBar";
+import SideNav, { SideLinks } from "./SideNav";
 import AutopilotRunner from "./AutopilotRunner";
 import { ClaudeButton, ClaudeDialog } from "./ClaudeSignIn";
 import { useClaude } from "@/lib/claudeAuth";
 import { useHydrated } from "./Hydrate";
 import { useStudio } from "@/lib/store";
-
-type Badge = { text: string; tone: "lime" | "gray" };
-type Group = "create" | "grow" | "more";
-const GROUPS: { id: Group; name: string }[] = [
-  { id: "create", name: "Create" },
-  { id: "grow", name: "Grow" },
-  { id: "more", name: "Library & settings" },
-];
-const NAV: { label: string; href: string; key: string; badge?: Badge; sep?: boolean; group?: Group }[] = [
-  { label: "Explore", href: "/", key: "explore", group: "more" },
-  { label: "Image", href: "/ai/image/", key: "image", group: "create" },
-  { label: "Video", href: "/ai/video/", key: "video", group: "create" },
-  { label: "Audio", href: "/audio/", key: "audio", group: "create" },
-  { label: "MCP", href: "/settings/#platforms", key: "platforms", group: "more" },
-  { label: "API", href: "/models/", key: "models", sep: true, group: "more" },
-  { label: "Cinema Studio", href: "/ai/video/", key: "cinema", group: "create" },
-  { label: "Topic Video", href: "/topic/", key: "topic", badge: { text: "New", tone: "lime" }, group: "create" },
-  { label: "Autopilot", href: "/autopilot/", key: "autopilot", badge: { text: "New", tone: "lime" }, group: "grow" },
-  { label: "AI Coach", href: "/coach/", key: "coach", group: "grow" },
-  { label: "Faceless Finder", href: "/faceless-finder/", key: "finder", group: "grow" },
-  { label: "Trend Finder", href: "/trend-finder/", key: "trends", group: "grow" },
-  { label: "Canvas", href: "/canvas/", key: "canvas", badge: { text: "Top", tone: "lime" }, group: "create" },
-  { label: "Short Drama", href: "/short-drama/", key: "drama", badge: { text: "New", tone: "gray" }, group: "create" },
-  { label: "Model Hub", href: "/models/", key: "hub", badge: { text: "100+", tone: "gray" }, group: "more" },
-  { label: "Prompts", href: "/prompts/", key: "prompts", group: "grow" },
-  { label: "Timeline", href: "/short-drama/#timeline", key: "timeline", group: "create" },
-  { label: "Vault", href: "/ai/video/#vault", key: "vault", group: "more" },
-  { label: "Engine", href: "/settings/", key: "engine", group: "more" },
-  { label: "Cookies", href: "/cookie-notice/", key: "cookies", group: "more" },
-];
 
 /** Real engine status for the top bar: is Claude connected, and do Generate buttons spend real credits? */
 function useEngineStatus() {
@@ -95,32 +66,9 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
     <div className="relative z-40">
       <ClaudeDialog />
       {promo !== "none" && <PromoBar slim={promo === "slim"} noLg={promo === "app-md"} />}
-      {/* desktop / tablet */}
-      <header className="hidden lg:flex min-h-9 py-1 items-start gap-2 text-soft bg-ink">
-        <NextLink href="/" aria-label="Film Studio Companion home" className="shrink-0 w-5 h-5 ml-4 mt-1.5">
-          <Logo size={20} />
-        </NextLink>
-        <nav className="min-w-0 flex-1" aria-label="Main">
-          {/* every link stays visible: the row wraps onto a second line when the window is narrow */}
-          <ul className="flex flex-wrap items-center gap-y-0.5 whitespace-nowrap">
-            {NAV.map((n) => (
-              <li key={n.key} className="flex items-center">
-                <NextLink
-                  href={n.href}
-                  className={`flex items-center gap-1 h-7 px-2 rounded-6 text-14 font-medium transition-colors hover:text-white hover:bg-w5 ${active === n.key ? "text-lime" : "text-w30"}`}
-                >
-                  {n.label}
-                  {n.badge && (
-                    <span className={`text-10 font-semibold rounded-6 px-1 leading-[14px] ${n.badge.tone === "lime" ? "bg-[#8db6003d] text-lime" : "bg-w10 text-w50"}`}>
-                      {n.badge.text}
-                    </span>
-                  )}
-                </NextLink>
-                {n.sep && <span className="mx-1 h-3 w-px bg-w10" />}
-              </li>
-            ))}
-          </ul>
-        </nav>
+      {/* desktop: the menu is a side panel; this bar only carries status */}
+      <SideNav active={active} />
+      <header className="hidden lg:flex min-h-9 py-1 items-center justify-end gap-2 text-soft bg-ink">
         <div className="flex items-center gap-3 shrink-0 mr-4 mt-0.5">
           <ClaudeButton />
           <AutopilotRunner />
@@ -129,7 +77,6 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
             <Building size={13} /> Enterprise
           </NextLink>
           <NextLink href="/settings/#platforms" className="h-6 px-2 rounded-6 text-14 font-semibold text-lime bg-[#8db60026] flex items-center">Platforms</NextLink>
-          <NextLink href="/short-drama/" className="h-6 px-2 rounded-6 text-14 font-semibold text-dark-2 bg-lime flex items-center">New project</NextLink>
         </div>
       </header>
       {/* phone */}
@@ -163,30 +110,17 @@ export default function SiteHeader({ active, promo = "none", mobile = "home" }: 
         )}
       </header>
       {menu && (
-        <div className="lg:hidden fixed inset-x-0 top-[52px] bottom-0 z-50 bg-ink/95 backdrop-blur-xl overflow-y-auto">
-          <div className="p-4 flex flex-col gap-4">
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="lg:hidden fixed inset-x-0 top-[52px] bottom-0 z-50 flex">
+          <nav aria-label="Main" className="w-[280px] max-w-[85%] h-full overflow-y-auto bg-ink border-r border-w10 py-3">
+            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
               <WalletBar />
               <ClaudeButton />
           <AutopilotRunner />
               <NextLink href="/settings/#platforms" onClick={() => setMenu(false)} className="h-8 px-3 rounded-8 text-13 font-semibold text-lime bg-[#8db60026] flex items-center">Platforms</NextLink>
             </div>
-            {GROUPS.map((g) => (
-              <section key={g.id}>
-                <p className="text-[11px] font-semibold tracking-wider text-w40 uppercase mb-1.5">{g.name}</p>
-                <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
-                  {NAV.filter((n) => n.group === g.id).map((n) => (
-                    <li key={n.key}>
-                      <NextLink href={n.href} onClick={() => setMenu(false)} className={`h-11 px-3 rounded-10 flex items-center gap-1.5 text-14 font-semibold ${active === n.key ? "bg-[#8db60026] text-lime" : "bg-w5 text-white hover:bg-w10"}`}>
-                        <span className="truncate">{n.label}</span>
-                        {n.badge && <span className={`ml-auto text-10 font-semibold rounded-6 px-1 leading-[14px] ${n.badge.tone === "lime" ? "bg-[#8db6003d] text-lime" : "bg-w10 text-w50"}`}>{n.badge.text}</span>}
-                      </NextLink>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
+            <SideLinks active={active} onPick={() => setMenu(false)} />
+          </nav>
+          <button aria-label="Close menu overlay" onClick={() => setMenu(false)} className="flex-1 bg-black/60" />
         </div>
       )}
     </div>

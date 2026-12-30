@@ -1,7 +1,8 @@
 "use client";
 /** Modular provider router: maps app controls onto each model's payload and dispatches the call. */
+import { StillRendering } from "./adapters";
 import { nearest, pickRes } from "./adapters";
-import type { CastMember, CinemaSettings, MediaInput, ModelDef, RouteMode, RoutePlan, Shot, VaultRef } from "./types";
+import type { CastMember, CinemaSettings, MediaInput, ModelDef, RouteMode, RoutePlan, Shot, VaultRef, PendingJob } from "./types";
 import { executeOnPlatform, planRoute } from "./bridge";
 import { decryptSecret } from "./secure";
 import { getPath, hash, setPath, uid } from "./util";
@@ -70,6 +71,8 @@ export interface ProduceInput {
   lockId?: string;
   plan?: RoutePlan;
   onLine?: (l: string) => void;
+  /** set by screens that can show a result that arrives later */
+  onJob?: (p: PendingJob) => void;
   /** images wired into the render: first frame and references */
   media?: MediaInput[];
   /** the prompt is already final (written by Claude upstream): skip the per-shot Claude rewrite */
@@ -130,11 +133,10 @@ ${cont.value}` : input.prompt, mode: "local" as const } : await compilePrompt(in
     createdAt: Date.now(),
     engine: compiled.mode,
   };
+  let pending: PendingJob | undefined;
+  const onJob = input.onJob && ((p: PendingJob) => ((pending = p), input.onJob!(p)));
   try {
     const st = useStudio.getState();
-    const plan = input.plan || (await planRoute(model, input.routeMode || st.routeMode, input.lockId ?? st.lockPlatform, duration, settings.resolution));
-    if (plan.blocked) return { ...base, credits: 0, route: plan.reason, status: "error", error: plan.blocked };
-    const pf = plan.platformId ? useStudio.getState().platforms.find((x) => x.id === plan.platformId) : undefined;
     // references from everywhere: wired/picked images, the first frame, Vault references and cast face anchors
     const st0 = useStudio.getState();
     const faces = input.cast.map((c) => st0.vault.find((r) => r.id === c.faceRefId)?.dataUrl).filter(Boolean) as string[];
@@ -145,12 +147,19 @@ ${cont.value}` : input.prompt, mode: "local" as const } : await compilePrompt(in
       ...faces.map((url) => ({ role: "ref" as const, url })),
     ];
     const media = all.filter((m, i) => all.findIndex((x) => x.url === m.url && x.native?.id === m.native?.id) === i);
+    // Routed once every reference is known: a picture that follows any reference can't go to a words-only tool (Vids)
+    const needsRefs = model.kind === "image" && media.some((m) => !!m.url);
+    const wordsOnly = needsRefs && st0.platforms.find((x) => x.id === input.plan?.platformId)?.adapter === "vids";
+    const plan = (!wordsOnly && input.plan) || (await planRoute(model, input.routeMode || st.routeMode, input.lockId ?? st.lockPlatform, duration, settings.resolution, needsRefs));
+    if (plan.blocked) return { ...base, credits: 0, route: plan.reason, status: "error", error: plan.blocked };
+    const pf = plan.platformId ? useStudio.getState().platforms.find((x) => x.id === plan.platformId) : undefined;
     const controls = { prompt: compiled.value, aspect_ratio: settings.aspect, duration, seed, resolution: settings.resolution, media };
-    const r = pf ? await executeOnPlatform(pf, model, controls, payload, plan.cost, input.onLine) : await dispatch(model, payload);
+    const r = pf ? await executeOnPlatform(pf, model, controls, payload, plan.cost, input.onLine, onJob) : await dispatch(model, payload);
     // the platform's real charge when it reports one, else the quote/estimate the route was planned with
     const charged = "charged" in r && typeof r.charged === "number" ? r.charged : undefined;
     return { ...base, credits: charged ?? plan.cost, platformId: plan.platformId, route: plan.reason, status: "done", resultUrl: r.url, simulated: r.simulated, nativeId: "nativeId" in r ? r.nativeId : undefined };
   } catch (e) {
+    if (e instanceof StillRendering && pending) return { ...base, status: "rendering", pending, platformId: pending.platformId };
     return { ...base, status: "error", error: e instanceof Error ? e.message : String(e) };
   }
 }

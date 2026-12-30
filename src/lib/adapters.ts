@@ -7,7 +7,7 @@
  */
 import { useStudio } from "./store";
 import { bridgeHeaders, mcpRpc, textOf } from "./bridge";
-import type { MediaInput, ModelDef, ModelKind, Platform } from "./types";
+import type { MediaInput, ModelDef, ModelKind, Platform, PendingJob } from "./types";
 import { uid } from "./util";
 
 export type AdapterId = NonNullable<Platform["adapter"]>;
@@ -178,6 +178,8 @@ const FLOW_MODELS: CatalogEntry[] = [
 /** Google Vids doesn't sell credits: pictures use the account's Gemini allowance (0 here) and each clip is 1 of its monthly clips. */
 const VIDS_MODELS: CatalogEntry[] = [
   { native: "image", name: "Google Vids Image", kind: "image", credits: 0 },
+  // Vids' one picture tool is Google's Nano Banana, with no version menu: any of these picks runs that tool
+  ...["Nano Banana 3", "Nano Banana 2.1", "Nano Banana Pro"].map((name): CatalogEntry => ({ native: name, name, kind: "image", credits: 0 })),
   { native: "omni", name: "Google Vids Omni", kind: "video", credits: 1, durations: range(3, 15), resolutions: ["720p", "1080p"], baseRes: "720p" },
 ];
 
@@ -417,6 +419,7 @@ export interface RenderRequest {
   resolution?: string;
   maxCredits: number; // refuse anything quoted above this
   media?: MediaInput[]; // first frame and reference images wired into the render
+  onJob?: (p: PendingJob) => void; // told as soon as the platform has the job
 }
 
 /* references: the bridge turns data: URLs and web URLs into bytes or local files for each platform */
@@ -441,6 +444,10 @@ export interface RenderResult {
 }
 
 type Line = (l: string) => void;
+
+/** The platform has the job but hasn't finished: not a failure. */
+export class StillRendering extends Error {}
+const WAIT_MS = 10 * 60 * 1000;
 
 export async function renderOn(pf: Platform, req: RenderRequest, onLine: Line = () => {}): Promise<RenderResult> {
   const adapter = pf.adapter || detectAdapter(pf);
@@ -590,6 +597,7 @@ async function openart(pf: Platform, model: string, mode: string, req: RenderReq
   onLine(`OpenArt: ${model}${typeof price === "number" ? ` (${price} cr)` : ""}`);
   const g = parse<{ historyId?: string }>(await call(pf, req.kind === "image" ? "openart_generate_image" : "openart_generate_video", { model, mode, params }));
   if (!g?.historyId) throw new Error("OpenArt didn't start the job");
+  req.onJob?.({ platformId: pf.id, adapter: "openart", job: g.historyId });
   for (let i = 0; i < 240; i++) {
     const s = parse<{ status?: string; pollAfterSeconds?: number; resources?: { url?: string }[]; error?: string; message?: string }>(await call(pf, "openart_creation_get", { historyId: g.historyId }));
     if (s?.status === "COMPLETED") {
@@ -601,7 +609,7 @@ async function openart(pf: Platform, model: string, mode: string, req: RenderReq
     onLine(`OpenArt is rendering (${s?.status?.toLowerCase() || "queued"})…`);
     await sleep(Math.min(15, Math.max(4, s?.pollAfterSeconds || 5)) * 1000);
   }
-  throw new Error("OpenArt is still rendering — it will appear in your OpenArt project.");
+  throw new StillRendering("OpenArt is still rendering — it will appear in your OpenArt project.");
 }
 
 /* --- ImagineArt: uuid + fetch_status(sync) --- */
@@ -632,15 +640,22 @@ async function imagine(pf: Platform, model: string, req: RenderRequest, onLine: 
       : await call(pf, "generate_video", { prompt: req.prompt, org_id, model, aspect_ratio: req.aspect, duration: String(Math.round(req.duration || 5)), ...(req.resolution ? { resolution: req.resolution } : {}), ...(image_url.length ? { image_url } : {}) });
   const id = (parse<{ id?: string; uuid?: string }>(t)?.uuid || parse<{ id?: string }>(t)?.id || t.match(UUID)?.[0]) as string | undefined;
   if (!id) throw new Error(`ImagineArt didn't start the job: ${t.slice(0, 200)}`);
-  const media = /https?:\/\/[^\s"'<>)]+?\.(png|jpe?g|webp|gif|mp4|mov|webm)(\?[^\s"'<>)]*)?/i;
-  for (let i = 0; i < 30; i++) {
-    const s = await call(pf, "fetch_status", { id, sync: true, org_id });
-    const url = s.match(media)?.[0];
-    if (url && !/fail/i.test(parse<{ status?: string }>(s)?.status || "")) return url;
-    if (/"status"\s*:\s*"(failed|error|cancel)/i.test(s)) throw new Error(`ImagineArt failed: ${s.slice(0, 200)}`);
+  req.onJob?.({ platformId: pf.id, adapter: "imagineart", job: id, org: org_id });
+  // timed, with a pause: a status answer that comes back at once must not use the whole wait up in seconds
+  for (const end = Date.now() + WAIT_MS; Date.now() < end; await sleep(5000)) {
+    const url = await imagineResult(pf, id, org_id);
+    if (url) return url;
     onLine("ImagineArt is rendering…");
   }
-  throw new Error("ImagineArt is still rendering — it will appear in your ImagineArt assets.");
+  throw new StillRendering("ImagineArt is still rendering — it will appear in your ImagineArt assets.");
+}
+
+async function imagineResult(pf: Platform, id: string, org_id: string): Promise<string | null> {
+  const t = await call(pf, "fetch_status", { id, sync: true, org_id });
+  const status = parse<{ status?: string }>(t)?.status || t.match(/"status"\s*:\s*"([a-z_]+)"/i)?.[1] || "";
+  if (/fail|error|cancel/i.test(status)) throw new Error(`ImagineArt failed: ${t.slice(0, 200)}`);
+  const file = t.match(/https?:\/\/[^\s"'<>)]+?\.(png|jpe?g|webp|gif|mp4|mov|webm)(\?[^\s"'<>)]*)?/i)?.[0];
+  return file || (/complete|success|done/i.test(status) ? t.match(/https?:\/\/[^\s"'<>)\\]+/)?.[0] || null : null);
 }
 
 /** Flow only generates inside an open project: go back to the one used before, or make one. Opens the Flow window if needed. */
@@ -674,7 +689,7 @@ async function flow(pf: Platform, model: string, req: RenderRequest, onLine: Lin
   await flowReady(pf, onLine);
   const scene: Record<string, unknown> = { prompt: req.prompt, type: req.kind, model, max_credits: req.maxCredits };
   if (req.kind === "video") {
-    scene.aspect_ratio = req.aspect === "9:16" ? "9:16" : "16:9";
+    scene.aspect_ratio = ratio(req.aspect) < 1 ? "9:16" : "16:9";
     if (/omni/i.test(model)) {
       scene.duration = Math.min(15, Math.max(3, Math.round(req.duration || 5)));
       if (req.resolution) scene.resolution = req.resolution;
@@ -692,35 +707,52 @@ async function flow(pf: Platform, model: string, req: RenderRequest, onLine: Lin
   }
   onLine(`Google Flow: ${model}`);
   try {
-    return await flowJob(pf, scene, onLine);
+    return await flowJob(pf, scene, onLine, req.onJob);
   } catch (e) {
     // a connector that is still running its old code can't work Flow's new shape menu. It stops before anything is made
     // or charged, so ask again and let the prompt and Flow's current setting decide the shape.
     if (req.kind !== "image" || !scene.aspect_ratio || !/has no "[\d:]+" option|aspect_ratio/.test(String(e))) throw e;
     onLine("Google Flow: trying again with the shape set in Flow…");
     const { aspect_ratio, ...rest } = scene;
-    return await flowJob(pf, { ...rest, prompt: `${req.prompt} ${aspect_ratio} picture.` }, onLine);
+    return await flowJob(pf, { ...rest, prompt: `${req.prompt} ${aspect_ratio} picture.` }, onLine, req.onJob);
   }
 }
 
-async function flowJob(pf: Platform, scene: Record<string, unknown>, onLine: Line): Promise<string> {
+async function flowJob(pf: Platform, scene: Record<string, unknown>, onLine: Line, onJob?: (p: PendingJob) => void): Promise<string> {
   const g = await call(pf, "flow_generate", { project: "FilmStudioCompanion", scenes: [scene] });
   const gj = parse<{ jobs?: { job_id?: string; id?: string }[]; job_ids?: string[]; task_id?: string }>(g);
-  const job = gj?.jobs?.[0]?.job_id || gj?.jobs?.[0]?.id || gj?.job_ids?.[0] || gj?.task_id;
-  for (let i = 0; i < 60; i++) {
-    const w = await call(pf, "flow_wait", job ? { job_ids: [job] } : {});
-    const wj = parse<{ finished?: boolean }>(w);
-    const paths = [...w.replace(/\\\\/g, "\\").matchAll(/[A-Za-z]:\\[^"\n]+?\.(mp4|mov|webm|png|jpe?g|webp)/gi)].map((m) => m[0]);
-    if (paths.length) return shareLocalFile(paths[paths.length - 1]);
-    if (wj?.finished) throw new Error(`Google Flow: ${flowError(w)}`);
-    if (/"status"\s*:\s*"(failed|error)/i.test(w) && wj?.finished !== false) throw new Error(`Google Flow: ${flowError(w)}`);
+  const own = gj?.jobs?.[0]?.job_id || gj?.jobs?.[0]?.id || gj?.job_ids?.[0];
+  const job = own || gj?.task_id;
+  const key = own ? ("job_ids" as const) : ("task_id" as const);
+  if (job) onJob?.({ platformId: pf.id, adapter: "flow", job, key });
+  for (const end = Date.now() + 3 * WAIT_MS; Date.now() < end; await sleep(3000)) {
+    const url = await flowResult(pf, job, key);
+    if (url) return url;
     onLine("Google Flow is rendering…");
   }
-  throw new Error("Google Flow is still rendering — the file will land in your flow-mcp-out folder.");
+  throw new StillRendering("Google Flow is still rendering — the file will land in your flow-mcp-out folder.");
+}
+
+async function flowResult(pf: Platform, job: string | undefined, key: "job_ids" | "task_id"): Promise<string | null> {
+  const w = await call(pf, "flow_wait", job ? (key === "task_id" ? { task_id: job } : { job_ids: [job] }) : {});
+  const wj = parse<{ finished?: boolean }>(w);
+  const paths = [...w.replace(/\\\\/g, "\\").matchAll(/[A-Za-z]:\\[^"\n]+?\.(mp4|mov|webm|png|jpe?g|webp)/gi)].map((m) => m[0]);
+  if (paths.length) return shareLocalFile(paths[paths.length - 1]);
+  if (wj?.finished || (/"status"\s*:\s*"(failed|error)/i.test(w) && wj?.finished !== false)) throw new Error(`Google Flow: ${flowError(w)}`);
+  return null;
+}
+
+/** One look at a render that was still going: its file when ready, null while it isn't. */
+export async function checkJob(pf: Platform, p: PendingJob): Promise<string | null> {
+  if (p.adapter === "flow") return flowResult(pf, p.job, p.key || "job_ids");
+  if (p.adapter === "imagineart") return imagineResult(pf, p.job, p.org || "");
+  const s = parse<{ status?: string; resources?: { url?: string }[] }>(await call(pf, "openart_creation_get", { historyId: p.job }));
+  if (s?.status === "FAILED" || s?.status === "CANCELLED") throw new Error(`OpenArt ${s.status.toLowerCase()}`);
+  return (s?.status === "COMPLETED" && s.resources?.find((r) => r.url)?.url) || null;
 }
 
 /* --- Google Vids: works in one Vids video of its own, in the same Chrome window as Flow --- */
-async function vidsCall(pf: Platform, tool: string, args: Record<string, unknown>, onLine: Line = () => {}): Promise<Record<string, unknown>> {
+export async function vidsCall(pf: Platform, tool: string, args: Record<string, unknown>, onLine: Line = () => {}): Promise<Record<string, unknown>> {
   type R = Record<string, unknown> & { still_working?: boolean; task_id?: string; result?: Record<string, unknown>; status?: string; error?: string };
   let r = parse<R>(await call(pf, tool, args)) || {};
   // slow work answers with a task to collect: never ask for the same thing twice
@@ -772,11 +804,11 @@ async function vids(pf: Platform, req: RenderRequest, onLine: Line): Promise<str
   const refs = (req.media || []).filter(usable);
   let args: Record<string, unknown>;
   if (req.kind === "image") {
-    if (refs.length) throw new Error("Google Vids makes pictures from words only: it can't edit or follow a picture. Choose Nano Banana 3 for that.");
+    if (refs.length) throw new Error("Google Vids makes pictures from words only: it can't edit or follow a picture. Pick Google Flow under Pay with for that.");
     args = { video, prompt: `${req.prompt} ${req.aspect} picture.`, insert: false, project: "FilmStudioCompanion" };
   } else {
     const first = refs.find((m) => m.role === "first");
-    args = { video, prompt: req.prompt, project: "FilmStudioCompanion", aspect: req.aspect === "9:16" ? "portrait" : "landscape", seconds: Math.min(15, Math.max(3, Math.round(req.duration || 5))), ...(req.resolution ? { resolution: req.resolution } : {}) };
+    args = { video, prompt: req.prompt, project: "FilmStudioCompanion", aspect: ratio(req.aspect) < 1 ? "portrait" : "landscape", seconds: Math.min(15, Math.max(3, Math.round(req.duration || 5))), ...(req.resolution ? { resolution: req.resolution } : {}) };
     if (first) Object.assign(args, { mode: "animate", file: (await refFile(first.url!)).path });
     else if (refs.length) args.ingredients = await Promise.all(refs.slice(0, 3).map(async (m) => (await refFile(m.url!)).path));
   }
@@ -787,7 +819,7 @@ async function vids(pf: Platform, req: RenderRequest, onLine: Line): Promise<str
 }
 
 /** Copies a file Flow or Vids saved on this computer into the bridge's served folder and returns its URL. */
-async function shareLocalFile(path: string): Promise<string> {
+export async function shareLocalFile(path: string): Promise<string> {
   const st = useStudio.getState();
   const r = await fetch(`${st.bridgeUrl}/media/import`, { method: "POST", headers: { "content-type": "application/json", ...(await bridgeHeaders()) }, body: JSON.stringify({ path }) });
   const j = await r.json().catch(() => ({}));

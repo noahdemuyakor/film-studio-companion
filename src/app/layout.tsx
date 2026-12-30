@@ -1,12 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Space_Grotesk } from "next/font/google";
 import "@xyflow/react/dist/style.css";
 import "./globals.css";
 import Hydrate from "@/components/Hydrate";
 import CookieBanner from "@/components/Cookies";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
-const grotesk = Space_Grotesk({ subsets: ["latin"], weight: ["500", "700"], variable: "--font-grotesk", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Film Studio Companion — AI Video, Cinema & Drama Studio",
@@ -17,7 +14,11 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, them
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${grotesk.variable}`}>
+    <html lang="en">
+      <head>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" />
+        <style>{":root{--font-inter:Inter;--font-grotesk:'Space Grotesk'}"}</style>
+      </head>
       <body>
         {/* After a redeploy, a cached page can ask for script files that no longer exist: reload once to get the new build. */}
         <script
